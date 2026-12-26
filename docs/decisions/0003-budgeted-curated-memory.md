@@ -1,6 +1,6 @@
 # ADR 0003: Curated memories with fixed token and disk budgets
 
-Status: Accepted, not implemented
+Status: Accepted, partly implemented (see [architecture](../architecture.md))
 Date: 2026-12-26
 
 ## Context

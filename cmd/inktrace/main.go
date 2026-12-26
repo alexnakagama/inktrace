@@ -1,13 +1,13 @@
 // Command inktrace is a local-first memory layer shared by AI coding agents.
 package main
 
-import "fmt"
+import (
+	"context"
+	"os"
 
-const usage = `inktrace: shared memory for AI coding agents
-
-No commands are implemented yet.
-Planned: remember, recall, forget`
+	"github.com/alexnakagama/inktrace/internal/cli"
+)
 
 func main() {
-	fmt.Println(usage)
+	os.Exit(cli.Run(context.Background(), os.Args[1:], os.Stdout, os.Stderr))
 }

@@ -3,13 +3,15 @@
 A local-first memory layer that lets different AI coding agents share what they
 learn about a project.
 
-**Status:** skeleton. The binary only prints usage; `remember`, `recall` and
-`forget` are planned, not implemented.
+**Status:** early. The CLI has `remember` and `recall` for the current project.
+`forget`, superseding, MCP, the session-start digest and global memories are
+planned, not implemented. Use from Codex is untested.
 
 ## Stack
 
-- Go (version in `go.mod`), standard library only so far
-- Planned: SQLite through `modernc.org/sqlite` (pure Go, no cgo)
+- Go (version in `go.mod`)
+- SQLite through `modernc.org/sqlite` (pure Go, no cgo), the only direct
+  dependency
 
 ## Commands
 
@@ -24,6 +26,9 @@ learn about a project.
 | Lint, test and build | `make verify` |
 
 Type checking happens as part of `make build` and `go vet`.
+
+The database is `~/.local/share/inktrace/inktrace.db`; set `INKTRACE_DB` to use
+another file, for example when trying out a change.
 
 ## Hard rules
 

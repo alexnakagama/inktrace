@@ -1,6 +1,6 @@
 # 0001: Local-first storage in SQLite
 
-- Status: accepted, not implemented
+- Status: accepted, implemented
 - Date: 2026-12-26
 
 ## Context

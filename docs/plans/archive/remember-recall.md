@@ -1,3 +1,5 @@
+Status: done 2026-12-26
+
 # Remember and recall (step 1)
 
 **Goal:** `inktrace remember "text"` saves a memory and `inktrace recall "word"` finds it, only in the same project.
