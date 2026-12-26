@@ -161,17 +161,17 @@ belongs in the first usable release, not later.
 
 ## Unverified
 
-- That Codex runs MCP servers outside the command sandbox. **Test this first:** if
-  not, the database folder must be added to Codex's writable folders.
-- That an MCP server can tell which project each session is in. Codex has
-  `mcp_connection_sharing` enabled; if sessions in different projects can share a
-  server, its starting folder is not a safe signal. Test two at once.
 - That both agents' session-start hooks deliver the digest as expected. Codex
   [documents these hooks](https://developers.openai.com/codex/hooks). For Claude
   Code, [issue reports](https://claudeissues.com/issue/94358-hook-additionalcontext-is-silently-truncated-at-10-000-characters-discarding-inj)
   mention a 10,000-character limit, well above our digest.
 - Whether a 2,000-character digest is the right size. Log digest and recall sizes,
   then compare after two weeks of real use.
+
+Verified since (2026-12-26, `claude -p` and `codex exec`; see
+[architecture](../architecture.md#agents)): an MCP server started by Codex can
+write to the database folder, and each session gets its own server in its
+project's folder.
 
 ## Follow-ups
 

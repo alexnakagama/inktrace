@@ -243,3 +243,24 @@ func TestRecallRejectsUnclearInput(t *testing.T) {
 		t.Error("empty query: want error")
 	}
 }
+
+func TestSavedReport(t *testing.T) {
+	tests := []struct {
+		name       string
+		saved      Saved
+		supersedes int64
+		want       string
+	}{
+		{"new", Saved{ID: 2}, 0, "saved #2"},
+		{"duplicate", Saved{ID: 2, Duplicate: true}, 0, "already saved as #2"},
+		{"superseding", Saved{ID: 2}, 1, "saved #2, superseding #1"},
+		{"superseding itself", Saved{ID: 2, Duplicate: true}, 2, "already saved as #2"},
+		{"similar", Saved{ID: 2, Similar: "#1 [fact] old\n"}, 0,
+			"saved #2\nsimilar entries (to replace one, do this):\n#1 [fact] old"},
+	}
+	for _, tt := range tests {
+		if got := tt.saved.Report(tt.supersedes, "do this"); got != tt.want {
+			t.Errorf("%s: %q, want %q", tt.name, got, tt.want)
+		}
+	}
+}

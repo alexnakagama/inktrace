@@ -1,6 +1,6 @@
 # 0002: CLI first, then MCP
 
-- Status: accepted, amended by [0003](0003-budgeted-curated-memory.md), partly implemented (CLI `remember`, `recall` and `forget`)
+- Status: accepted, amended by [0003](0003-budgeted-curated-memory.md), implemented (`remember`, `recall` and `forget` in the CLI and over MCP)
 - Amendment: MCP is part of the first usable release, because Codex's sandbox
   blocks the CLI from writing to the database folder
 - Date: 2026-12-26

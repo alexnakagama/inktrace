@@ -1,3 +1,5 @@
+Status: done 2026-12-26
+
 # MCP server: remember, recall and forget over stdio
 
 **Goal:** `inktrace mcp` serves the three existing operations to Claude Code and Codex, for the project of the session.

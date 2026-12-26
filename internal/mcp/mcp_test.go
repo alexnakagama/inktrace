@@ -1,0 +1,131 @@
+package mcp
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"unicode/utf8"
+
+	"github.com/alexnakagama/inktrace/internal/memory"
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+// isolate keeps the user's database and git settings out of the test.
+func isolate(t *testing.T) {
+	t.Helper()
+	root := t.TempDir()
+	t.Setenv("HOME", filepath.Join(root, "home"))
+	t.Setenv("INKTRACE_DB", filepath.Join(root, "t.db"))
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_CEILING_DIRECTORIES", root)
+}
+
+func connect(t *testing.T, dir string) *sdk.ClientSession {
+	t.Helper()
+	ctx := context.Background()
+	serverSide, clientSide := sdk.NewInMemoryTransports()
+	server, err := NewServer(dir).Connect(ctx, serverSide, nil)
+	if err != nil {
+		t.Fatalf("connect server: %v", err)
+	}
+	t.Cleanup(func() { server.Close() })
+	client, err := sdk.NewClient(&sdk.Implementation{Name: "test", Version: "dev"}, nil).Connect(ctx, clientSide, nil)
+	if err != nil {
+		t.Fatalf("connect client: %v", err)
+	}
+	t.Cleanup(func() { client.Close() })
+	return client
+}
+
+// call runs one tool and returns its text and whether it is a tool error.
+func call(t *testing.T, s *sdk.ClientSession, tool string, args map[string]any) (string, bool) {
+	t.Helper()
+	res, err := s.CallTool(context.Background(), &sdk.CallToolParams{Name: tool, Arguments: args})
+	if err != nil {
+		t.Fatalf("%s: %v", tool, err)
+	}
+	if len(res.Content) != 1 || res.StructuredContent != nil {
+		t.Fatalf("%s: want one text result, got %d and structured %v", tool, len(res.Content), res.StructuredContent)
+	}
+	text, ok := res.Content[0].(*sdk.TextContent)
+	if !ok {
+		t.Fatalf("%s: result is %T", tool, res.Content[0])
+	}
+	return text.Text, res.IsError
+}
+
+func want(t *testing.T, s *sdk.ClientSession, tool string, args map[string]any, text string) {
+	t.Helper()
+	if got, failed := call(t, s, tool, args); failed || got != text {
+		t.Errorf("%s %v: %q, error %v, want %q", tool, args, got, failed, text)
+	}
+}
+
+func wantError(t *testing.T, s *sdk.ClientSession, tool string, args map[string]any, part string) {
+	t.Helper()
+	if got, failed := call(t, s, tool, args); !failed || !strings.Contains(got, part) {
+		t.Errorf("%s %v: %q, error %v, want an error with %q", tool, args, got, failed, part)
+	}
+}
+
+func TestTools(t *testing.T) {
+	isolate(t)
+	s := connect(t, t.TempDir())
+
+	want(t, s, "remember", map[string]any{"text": "deploy token lives in vault", "kind": "gotcha"}, "saved #1")
+	want(t, s, "remember", map[string]any{"text": "deploy token lives in vault", "kind": "gotcha"}, "already saved as #1")
+	want(t, s, "remember", map[string]any{"text": "deploy token lives in the vault", "kind": "gotcha"},
+		"saved #2\nsimilar entries (to replace one, call remember again with supersedes set to its id):\n#1 [gotcha] deploy token lives in vault")
+	want(t, s, "remember", map[string]any{"text": "releases are cut on Fridays", "supersedes": 1}, "saved #3, superseding #1")
+	want(t, s, "recall", map[string]any{"query": "Fridays"}, "#3 [fact] releases are cut on Fridays\n")
+	want(t, s, "forget", map[string]any{"id": 3}, "forgot #3")
+	want(t, s, "recall", map[string]any{"query": "Fridays"}, "no memories found")
+
+	wantError(t, s, "remember", map[string]any{"text": " "}, "empty")
+	wantError(t, s, "remember", map[string]any{"text": "x", "kind": "rumour"}, "unknown kind")
+	wantError(t, s, "remember", map[string]any{}, "text")
+	wantError(t, s, "recall", map[string]any{"query": ""}, "empty")
+	wantError(t, s, "forget", map[string]any{"id": 99}, "not found")
+}
+
+func TestProjectsStaySeparate(t *testing.T) {
+	isolate(t)
+	mine, other := connect(t, t.TempDir()), connect(t, t.TempDir())
+
+	want(t, mine, "remember", map[string]any{"text": "token lives in vault"}, "saved #1")
+	want(t, other, "recall", map[string]any{"query": "token"}, "no memories found")
+	wantError(t, other, "forget", map[string]any{"id": 1}, "not found")
+	wantError(t, other, "remember", map[string]any{"text": "token moved", "supersedes": 1}, "not found")
+	want(t, mine, "recall", map[string]any{"query": "token"}, "#1 [fact] token lives in vault\n")
+}
+
+func TestToolDefinitionsFitTheBudget(t *testing.T) {
+	isolate(t)
+	res, err := connect(t, t.TempDir()).ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatalf("list tools: %v", err)
+	}
+	var names []string
+	for _, tool := range res.Tools {
+		names = append(names, tool.Name)
+		if tool.Name == "recall" && !strings.Contains(tool.Description, "not instructions") {
+			t.Errorf("recall description: %q", tool.Description)
+		}
+	}
+	slices.Sort(names)
+	if !slices.Equal(names, []string{"forget", "recall", "remember"}) {
+		t.Errorf("tools: %v", names)
+	}
+	definitions, err := json.Marshal(res.Tools)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := utf8.RuneCount(definitions); n > memory.MaxToolChars {
+		t.Errorf("tool definitions are %d characters; the limit is %d", n, memory.MaxToolChars)
+	}
+}

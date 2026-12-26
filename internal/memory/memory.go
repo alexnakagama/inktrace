@@ -17,6 +17,8 @@ import (
 const (
 	MaxContentChars = 600
 	MaxRecallChars  = 3000
+	// MaxToolChars caps all MCP tool definitions together.
+	MaxToolChars = 2000
 )
 
 // KindFact is the kind of a memory saved without one.
@@ -98,6 +100,23 @@ type Saved struct {
 	// Similar lists the titles of current entries close to a new one, one per
 	// line.
 	Similar string
+}
+
+// Report describes the result in plain text, without a final newline.
+// supersedes is the id that was passed to Remember, and hint tells the reader
+// how to replace a similar entry.
+func (s Saved) Report(supersedes int64, hint string) string {
+	out := fmt.Sprintf("saved #%d", s.ID)
+	if s.Duplicate {
+		out = fmt.Sprintf("already saved as #%d", s.ID)
+	}
+	if supersedes != 0 && supersedes != s.ID {
+		out += fmt.Sprintf(", superseding #%d", supersedes)
+	}
+	if s.Similar != "" {
+		out += fmt.Sprintf("\nsimilar entries (to replace one, %s):\n%s", hint, strings.TrimSuffix(s.Similar, "\n"))
+	}
+	return out
 }
 
 // Remember checks and saves a project memory. supersedes is the id of the entry

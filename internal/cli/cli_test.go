@@ -109,6 +109,8 @@ func TestErrors(t *testing.T) {
 	}{
 		{nil, exitUsage},
 		{[]string{"prune"}, exitUsage},
+		{[]string{"mcp", "here"}, exitUsage},
+		{[]string{"mcp", "--kind", "fact"}, exitUsage},
 		{[]string{"forget"}, exitUsage},
 		{[]string{"forget", "1", "2"}, exitUsage},
 		{[]string{"forget", "one"}, exitUsage},
@@ -142,5 +144,22 @@ func TestDefaultDatabasePath(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(root, "home", ".local", "share", "inktrace", "inktrace.db")); err != nil {
 		t.Error(err)
+	}
+}
+
+func TestMCPExitsWhenInputCloses(t *testing.T) {
+	root := isolate(t)
+	empty, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdin := os.Stdin
+	os.Stdin = empty
+	t.Cleanup(func() {
+		os.Stdin = stdin
+		empty.Close()
+	})
+	if code, out, errOut := runIn(t, root, "mcp"); code != exitOK || out != "" || errOut != "" {
+		t.Errorf("mcp: %d %q %q", code, out, errOut)
 	}
 }

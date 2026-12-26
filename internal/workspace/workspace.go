@@ -1,0 +1,75 @@
+// Package workspace opens the memories of the project in one directory, so
+// that every interface sets up the core the same way.
+package workspace
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+
+	"github.com/alexnakagama/inktrace/internal/memory"
+	"github.com/alexnakagama/inktrace/internal/project"
+	"github.com/alexnakagama/inktrace/internal/store"
+)
+
+// Workspace is the open database, bound to one project.
+type Workspace struct {
+	db      *store.DB
+	service *memory.Service
+	project int64
+}
+
+// Open opens the database named by INKTRACE_DB, or the default one, for the
+// project of dir. The caller must Close the Workspace.
+func Open(ctx context.Context, dir string) (*Workspace, error) {
+	aliases, err := project.Detect(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	path, err := databasePath()
+	if err != nil {
+		return nil, err
+	}
+	db, err := store.Open(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	id, err := db.ResolveProject(ctx, aliases)
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	return &Workspace{db: db, service: memory.NewService(db), project: id}, nil
+}
+
+// Remember saves a memory of the project; see memory.Service.Remember.
+func (w *Workspace) Remember(ctx context.Context, kind, text string, supersedes int64) (memory.Saved, error) {
+	return w.service.Remember(ctx, memory.Memory{ProjectID: w.project, Kind: kind, Content: text}, supersedes)
+}
+
+// Recall searches the project's memories; see memory.Service.Recall.
+func (w *Workspace) Recall(ctx context.Context, query string) (string, error) {
+	return w.service.Recall(ctx, w.project, query)
+}
+
+// Forget erases one memory of the project.
+func (w *Workspace) Forget(ctx context.Context, id int64) error {
+	return w.service.Forget(ctx, w.project, id)
+}
+
+// Close closes the database.
+func (w *Workspace) Close() error {
+	return w.db.Close()
+}
+
+func databasePath() (string, error) {
+	if path := os.Getenv("INKTRACE_DB"); path != "" {
+		return path, nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("find the database; set INKTRACE_DB: %w", err)
+	}
+	return filepath.Join(home, ".local", "share", "inktrace", "inktrace.db"), nil
+}

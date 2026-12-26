@@ -13,8 +13,8 @@ These are starting conventions, chosen before there was code to derive them from
 
 - Wrap with context: `fmt.Errorf("open store: %w", err)`.
 - Return errors; only `main` exits the process.
-- Results go to stdout, errors and diagnostics to stderr. The MCP server will
-  use stdout for its protocol, so stray prints would break it.
+- Results go to stdout, errors and diagnostics to stderr. The MCP server
+  uses stdout for its protocol, so stray prints would break it.
 
 ## Tests
 

@@ -3,16 +3,16 @@
 A local-first memory layer that lets different AI coding agents share what they
 learn about a project.
 
-**Status:** early. The CLI has `remember`, `recall` and `forget` for the current
-project, with superseding and similar-entry warnings. MCP, the session-start
-digest and global memories are planned, not implemented. Use from Codex is
-untested.
+**Status:** early. The CLI and the MCP server (`inktrace mcp`) offer `remember`,
+`recall` and `forget` for the current project, with superseding and similar-entry
+warnings. The session-start digest and global memories are planned, not
+implemented.
 
 ## Stack
 
 - Go (version in `go.mod`)
-- SQLite through `modernc.org/sqlite` (pure Go, no cgo), the only direct
-  dependency
+- SQLite through `modernc.org/sqlite` (pure Go, no cgo)
+- MCP through the official `github.com/modelcontextprotocol/go-sdk`
 
 ## Commands
 
@@ -30,6 +30,24 @@ Type checking happens as part of `make build` and `go vet`.
 
 The database is `~/.local/share/inktrace/inktrace.db`; set `INKTRACE_DB` to use
 another file, for example when trying out a change.
+
+## Connecting agents
+
+Install the binary with `go install ./cmd/inktrace` (Go's bin folder must be on
+`PATH`), then register it once:
+
+| Agent | Command |
+| --- | --- |
+| Claude Code | `claude mcp add --scope user inktrace -- inktrace mcp` |
+| Codex | `codex mcp add inktrace -- inktrace mcp` |
+
+The server works on the project of the folder the agent starts it in. These two
+registration commands have not been run here; the tests passed the server to each
+agent in per-run settings.
+
+For `codex exec`, the tests also set `default_tools_approval_mode = "approve"`
+under `[mcp_servers.inktrace]` in Codex's config; it was not tried without it.
+It lets Codex call every tool, `forget` included, without asking.
 
 ## Hard rules
 

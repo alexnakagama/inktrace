@@ -2,28 +2,34 @@
 
 ## Today
 
-The CLI can save, search, replace and erase the memories of the current project.
+The CLI and the MCP server can save, search, replace and erase the memories of the
+current project.
 Budgets and isolation rules are in
 [decision 0003](decisions/0003-budgeted-curated-memory.md).
 
 ```
-you, scripts -> CLI -> memory (core) -> store -> SQLite file
-                 \--> project (which project is this?)
+you, scripts -> CLI --\
+                       -> workspace -> memory (core) -> store -> SQLite file
+agents --------> MCP --/       \--> project (which project is this?)
 ```
 
 | Package | Responsibility |
 | --- | --- |
 | `cmd/inktrace` | Entry point; calls `cli` |
-| `internal/cli` | Parses `remember`, `recall` and `forget`, picks the database file |
+| `internal/cli` | Parses `remember`, `recall` and `forget`; starts the server for `mcp` |
+| `internal/mcp` | The same three operations as MCP tools over stdio, answering in plain text |
+| `internal/workspace` | Picks the database file and binds it to the project of one directory |
 | `internal/memory` | Core rules: kinds, size limits, recall budget, duplicates and similar entries, project filter |
 | `internal/project` | Finds the aliases of the directory: path, git common directory, `origin` URL without credentials |
 | `internal/store` | SQLite schema, full-text search, resolves aliases to a permanent project id, 100 MB cap |
 
 ### Data flow
 
-- **every command:** `project` collects the aliases and `store` resolves them to
+- **every command or tool call:** `project` collects the aliases and `store` resolves them to
   one project id, creating the project on first use. Aliases of different
-  projects, or a changed `origin`, make the command fail.
+  projects, or a changed `origin`, make it fail. The directory is the current one
+  for the CLI, and the server's starting folder for MCP, which opens and closes
+  the database at each tool call.
 - **remember:** `memory` checks the text (at most 600 characters) and kind, and
   adds a `uid` and time; `store` writes it. If a current memory of the project
   has the same kind and trimmed text, nothing is added and its id is returned.
@@ -45,29 +51,39 @@ you, scripts -> CLI -> memory (core) -> store -> SQLite file
 The database is `~/.local/share/inktrace/inktrace.db`, or the file named by
 `INKTRACE_DB`.
 
+All MCP tool definitions together are capped at 2,000 characters, checked by a
+test.
+
 ### Memory fields
 
 `id` (short, local), `uid` (random, global), `scope` (global or project),
 `project_id`, `kind` (decision, fact, preference, gotcha),
 `content`, `agent`, `session`, `commit`, `files`, `created_at`, `superseded_by`.
 
-All columns exist. The CLI does not fill `agent`, `session`, `commit` or `files`,
+All columns exist. Neither the CLI nor MCP fills `agent`, `session`, `commit` or `files`,
 and every memory is saved with `project` scope.
 
 ## Planned
 
 Nothing in this section exists yet.
 
-- `internal/mcp`: MCP tools over stdio, calling `memory` (same release as the CLI)
 - session-start digest, run by a hook through the CLI
 - global memories, `--all-projects`, `recall` by id, `project link`
 - stale marking and purging of superseded entries
 
-## Codex
+## Agents
 
-Untested: inktrace has not been run from Codex. Decision 0003 measured that the
-Codex command sandbox blocks writes under `~/.local/share`, so the CLI is not
-expected to work there with the default database.
+Tested on 2026-12-26 with Claude Code 2.1.358 (`claude -p`) and codex-cli
+0.177.4 (`codex exec`); interactive sessions were not tested.
+
+- Both start one MCP server per session, in the repository's folder, also with two
+  sessions at once in two repositories. Codex does not set `PWD`.
+- The server can write the database under `~/.local/share` from both.
+- A memory saved by either agent is recalled by the other in the same repository,
+  and not from a second repository.
+
+The CLI is not expected to work from Codex's shell with the default database:
+decision 0003 measured that the command sandbox blocks writes there.
 
 ### Design constraints
 
@@ -78,6 +94,4 @@ expected to work there with the default database.
 
 ### Open questions
 
-- TODO(verify): Codex runs MCP servers outside its command sandbox.
-- TODO(verify): an MCP server can tell which project each session is in.
 - TODO(verify): which provenance fields each agent can actually supply.

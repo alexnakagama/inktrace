@@ -8,13 +8,11 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 
-	"github.com/alexnakagama/inktrace/internal/memory"
-	"github.com/alexnakagama/inktrace/internal/project"
-	"github.com/alexnakagama/inktrace/internal/store"
+	"github.com/alexnakagama/inktrace/internal/mcp"
+	"github.com/alexnakagama/inktrace/internal/workspace"
 )
 
 const usage = `inktrace: shared memory for AI coding agents
@@ -23,6 +21,7 @@ Usage:
   inktrace remember [--kind decision|fact|preference|gotcha] [--supersedes ID] "text"
   inktrace recall "words"
   inktrace forget ID
+  inktrace mcp    serve these three to agents, over stdin and stdout
 
 Memories belong to the project of the current directory. The database is
 ~/.local/share/inktrace/inktrace.db, or the file named by INKTRACE_DB.
@@ -54,7 +53,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			supersedes, err = parseID(s)
 			return err
 		})
-	case "recall", "forget":
+	case "recall", "forget", "mcp":
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, usage)
 		return exitOK
@@ -72,6 +71,11 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	var forget int64
 	switch {
+	case command == "mcp":
+		if flags.NArg() != 0 {
+			fmt.Fprintf(stderr, "inktrace: mcp takes no arguments\n\n%s", usage)
+			return exitUsage
+		}
 	case command == "forget":
 		if flags.NArg() != 1 {
 			fmt.Fprintf(stderr, "inktrace: forget takes one id\n\n%s", usage)
@@ -108,40 +112,33 @@ func run(ctx context.Context, command, kind, text string, supersedes, forget int
 	if err != nil {
 		return err
 	}
-	aliases, err := project.Detect(ctx, dir)
+	// The server uses the process's own stdin and stdout, and opens the
+	// database at each tool call.
+	if command == "mcp" {
+		return mcp.Serve(ctx, dir)
+	}
+	ws, err := workspace.Open(ctx, dir)
 	if err != nil {
 		return err
 	}
-	path, err := databasePath()
-	if err != nil {
-		return err
-	}
-	db, err := store.Open(ctx, path)
-	if err != nil {
-		return err
-	}
-	defer db.Close()
-	id, err := db.ResolveProject(ctx, aliases)
-	if err != nil {
-		return err
-	}
-	service := memory.NewService(db)
+	defer ws.Close()
 
 	if command == "remember" {
-		saved, err := service.Remember(ctx, memory.Memory{ProjectID: id, Kind: kind, Content: text}, supersedes)
+		saved, err := ws.Remember(ctx, kind, text, supersedes)
 		if err != nil {
 			return err
 		}
-		return printSaved(stdout, saved, supersedes)
+		_, err = fmt.Fprintln(stdout, saved.Report(supersedes, "run the same command with --supersedes ID"))
+		return err
 	}
 	if command == "forget" {
-		if err := service.Forget(ctx, id, forget); err != nil {
+		if err := ws.Forget(ctx, forget); err != nil {
 			return err
 		}
 		_, err = fmt.Fprintf(stdout, "forgot #%d\n", forget)
 		return err
 	}
-	found, err := service.Recall(ctx, id, text)
+	found, err := ws.Recall(ctx, text)
 	if err != nil {
 		return err
 	}
@@ -151,31 +148,4 @@ func run(ctx context.Context, command, kind, text string, supersedes, forget int
 	}
 	_, err = io.WriteString(stdout, found)
 	return err
-}
-
-func printSaved(w io.Writer, saved memory.Saved, supersedes int64) error {
-	line := fmt.Sprintf("saved #%d", saved.ID)
-	if saved.Duplicate {
-		line = fmt.Sprintf("already saved as #%d", saved.ID)
-	}
-	if supersedes != 0 && supersedes != saved.ID {
-		line += fmt.Sprintf(", superseding #%d", supersedes)
-	}
-	if saved.Similar != "" {
-		line += "\nsimilar entries (to replace one, run the same command with --supersedes ID):\n" +
-			strings.TrimSuffix(saved.Similar, "\n")
-	}
-	_, err := fmt.Fprintln(w, line)
-	return err
-}
-
-func databasePath() (string, error) {
-	if path := os.Getenv("INKTRACE_DB"); path != "" {
-		return path, nil
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", fmt.Errorf("find the database; set INKTRACE_DB: %w", err)
-	}
-	return filepath.Join(home, ".local", "share", "inktrace", "inktrace.db"), nil
 }
