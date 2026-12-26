@@ -1,0 +1,179 @@
+# ADR 0003: Curated memories with fixed token and disk budgets
+
+Status: Accepted, not implemented
+Date: 2026-12-26
+
+## Context
+
+We must decide what inktrace keeps and how it reaches agents, because that sets
+its token cost and disk use. Storage (0001) is already decided.
+
+Constraints, most important first:
+
+1. Low token use, including in sessions that never need a memory.
+2. Useful without the user or agent having to remember to ask.
+3. Bounded disk use.
+4. Works from Claude Code and Codex, several sessions at once.
+5. Room to grow in memories, projects and, later, machines.
+
+Assumptions: one user, one machine, explicit saves, well under 100,000 memories.
+
+### Measured on this machine
+
+Synthetic data, about 60 words per memory; throwaway code, not in this repo.
+
+| Check | Result |
+| --- | --- |
+| Disk per memory, with full-text index | about 1.2 KB |
+| 10,000 / 100,000 memories | 11.8 MB / 114.8 MB |
+| Median search at 10,000 / 100,000 | 0.5 ms / 4 ms (slowest 30 ms) |
+| `modernc.org/sqlite` v1.64.0 | FTS5 works; test binary 11 MB |
+| 8 processes, 200 writes each | no lock errors; slowest write 129 ms |
+| `codex sandbox` writing under `~/.local/share` | **blocked**, read-only file system |
+
+Sizes and search times used Python's SQLite; the last three rows did not.
+
+## Options considered
+
+### A. Shared Markdown files
+Each project has an index file and topic files that agents read and edit.
+- Pros: almost nothing to build; easy to read and edit by hand.
+- Cons: the index costs more tokens as it grows; concurrent edits can clobber
+  each other; provenance and limits rely on agents following instructions.
+
+### B. Curated store with budgets
+Agents save short memories to SQLite. A small digest is pushed at session start;
+everything else is fetched by search. inktrace enforces every limit.
+- Pros: token cost stays flat as the store grows; disk has a hard cap.
+- Cons: only knows what agents choose to save; keyword search misses synonyms.
+
+### C. Capture everything, then summarize and embed
+Hooks record transcripts; a model condenses them; vector search retrieves them.
+- Pros: nothing depends on agents choosing to save; finds paraphrases.
+- Cons: spends tokens on summaries, needs a model, stores far more, keeps secrets
+  and noise, and needs a transcript parser per agent.
+
+## Comparison
+
+Constraints 1 to 3 dominate.
+
+| | A. Files | B. Budgeted store | C. Capture all |
+| --- | --- | --- | --- |
+| Tokens per session | grows with index | fixed cap | cap possible, plus summary cost |
+| Recall quality | depends on index | good for keywords | best for paraphrases |
+| Disk | small, no cap | small, hard cap | largest |
+| Concurrent sessions | weak | tested | same as B |
+| Build effort | lowest | moderate | highest |
+| Reversible | easy | easy, export to files | hard, data is messy |
+
+## Decision
+
+Option B.
+
+```
+session start -> hook -> digest (max 2,000 chars) --> agent
+agent -> MCP: recall / remember / forget --\
+you, scripts, hooks -> CLI -----------------> core -> SQLite (max 100 MB)
+```
+
+### Token budget
+
+Estimates assume about 4 characters per token.
+
+| Path | Cap | Approx. tokens |
+| --- | --- | --- |
+| Digest, once per session | 2,000 chars | 500 |
+| `recall`, per call | 3,000 chars | 750 |
+| One memory | 600 chars | 150 |
+| MCP tool definitions, all together | 2,000 chars | 500 |
+
+- The digest lists preferences and decisions first, then recent items, as one-line
+  titles with ids. With no memories, it prints nothing.
+- `recall` returns the best matches in full until the budget is used, then titles
+  only. One call is usually enough; `recall` with an id fetches a full entry.
+- Output is plain text with short ids. Session, commit and file details appear
+  only on request.
+- Three tools only. Superseding is an option on `remember`.
+
+### Keeping memories useful
+
+- `remember` rejects long entries, ignores exact duplicates, and returns similar
+  entries so the agent can supersede one.
+- Superseded entries leave the digest and search at once.
+- Entries whose files changed since their commit are marked "may be stale".
+
+### Disk budget
+
+- Default cap 100 MB, enforced with SQLite's `max_page_count`. That is roughly
+  80,000 memories at the measured size.
+- The write-ahead log sits outside that cap, so limit it with
+  `journal_size_limit` and regular checkpoints.
+- Superseded entries are purged after 180 days. Active entries are never deleted
+  automatically: at the cap, `remember` fails and suggests `inktrace prune`.
+- Never store transcripts, file contents or diffs.
+
+### Project isolation
+
+All projects share one database file, but each memory has exactly one scope:
+
+- **Project** (default): visible only in that project.
+- **Global**: visible everywhere; must be requested explicitly when saving.
+
+Rules:
+
+- inktrace resolves the project from the working directory. Agents never name it.
+- The digest and `recall` return the current project plus global memories. Other
+  projects need an explicit `--all-projects`, with each result labelled.
+- Each project has a permanent id. Paths, git common directories and `origin`
+  URLs are aliases of it, so adding a remote later does not orphan memories.
+- Clones and worktrees share a project. Forks with a different `origin` do not.
+- A moved repo without a remote is reattached with `inktrace project link`.
+- If aliases point to different projects, or none can be resolved, project saves
+  and recalls fail with an explanation. inktrace never guesses or merges.
+- The filter lives in one place in the core, with tests that try to leak memories
+  between projects.
+
+One file per project would isolate more strongly, but complicates global memories
+and the total disk cap.
+
+### Reaching both agents
+
+Codex runs shell commands in a sandbox that blocked writes to the database's
+folder. MCP is therefore the main path for agents, and the CLI serves people,
+scripts and hooks. **This amends 0002:** the CLI is still built first, but MCP
+belongs in the first usable release, not later.
+
+### Room to grow
+
+- Give each memory a random global id beside its short local one. This is cheap
+  now, hard to add later, and needed for any sync.
+- Keep search behind an interface so embeddings can be added.
+
+## Consequences
+
+- Gains: token cost per session does not grow with the store, disk use is capped,
+  and there are no services or API keys.
+- Accepted: agents may forget to save; keyword search misses some matches; caps
+  are first guesses.
+- Revisit if: more than 1 in 5 recalls misses a memory that exists (consider
+  embeddings), agents rarely save unprompted (consider narrow capture), search
+  exceeds 50 ms, or a second machine is needed.
+
+## Unverified
+
+- That Codex runs MCP servers outside the command sandbox. **Test this first:** if
+  not, the database folder must be added to Codex's writable folders.
+- That an MCP server can tell which project each session is in. Codex has
+  `mcp_connection_sharing` enabled; if sessions in different projects can share a
+  server, its starting folder is not a safe signal. Test two at once.
+- That both agents' session-start hooks deliver the digest as expected. Codex
+  [documents these hooks](https://developers.openai.com/codex/hooks). For Claude
+  Code, [issue reports](https://claudeissues.com/issue/94358-hook-additionalcontext-is-silently-truncated-at-10-000-characters-discarding-inj)
+  mention a 10,000-character limit, well above our digest.
+- Whether a 2,000-character digest is the right size. Log digest and recall sizes,
+  then compare after two weeks of real use.
+
+## Follow-ups
+
+- Decide how much provenance each agent can supply.
+- Plan the first release with `plan-feature`.
