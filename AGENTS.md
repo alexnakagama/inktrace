@@ -3,9 +3,10 @@
 A local-first memory layer that lets different AI coding agents share what they
 learn about a project.
 
-**Status:** early. The CLI has `remember` and `recall` for the current project.
-`forget`, superseding, MCP, the session-start digest and global memories are
-planned, not implemented. Use from Codex is untested.
+**Status:** early. The CLI has `remember`, `recall` and `forget` for the current
+project, with superseding and similar-entry warnings. MCP, the session-start
+digest and global memories are planned, not implemented. Use from Codex is
+untested.
 
 ## Stack
 

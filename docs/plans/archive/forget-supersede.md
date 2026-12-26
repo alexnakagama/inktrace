@@ -1,3 +1,5 @@
+Status: done 2026-12-26
+
 # Forget, superseding and similar-entry warnings
 
 **Goal:** `inktrace forget ID` erases a memory; `remember --supersedes ID` replaces one; `remember` skips exact duplicates and lists similar entries.

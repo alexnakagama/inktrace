@@ -1,7 +1,9 @@
 package store
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -37,11 +39,11 @@ func addProject(t *testing.T, db *DB) int64 {
 
 func remember(t *testing.T, db *DB, project int64, content string) int64 {
 	t.Helper()
-	id, err := memory.NewService(db).Remember(context.Background(), memory.Memory{ProjectID: project, Content: content})
+	saved, err := memory.NewService(db).Remember(context.Background(), memory.Memory{ProjectID: project, Content: content}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return id
+	return saved.ID
 }
 
 func search(t *testing.T, db *DB, project int64, query string) []memory.Memory {
@@ -128,6 +130,227 @@ func TestSearchSkipsSupersededAndDeleted(t *testing.T) {
 	}
 }
 
+func newMemory(project int64, uid, content string) memory.Memory {
+	return memory.Memory{
+		UID: uid, Scope: memory.ScopeProject, ProjectID: project, Kind: memory.KindFact, Content: content,
+	}
+}
+
+func count(t *testing.T, db *DB) int {
+	t.Helper()
+	var n int
+	if err := db.db.QueryRow(`SELECT count(*) FROM memories`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func TestReplace(t *testing.T) {
+	ctx := context.Background()
+	db := openTest(t, filepath.Join(t.TempDir(), "t.db"))
+	mine, other := addProject(t, db), addProject(t, db)
+	old := remember(t, db, mine, "port is 80")
+	theirs := remember(t, db, other, "port is 22")
+
+	id, err := db.Replace(ctx, newMemory(mine, "u1", "port is 8080"), old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := search(t, db, mine, "port"); len(got) != 1 || got[0].ID != id {
+		t.Fatalf("got %+v", got)
+	}
+
+	// Already superseded, another project's, missing, and the id that the
+	// insert itself is about to take.
+	before := count(t, db)
+	for _, target := range []int64{old, theirs, id + 100, id + 1} {
+		if _, err := db.Replace(ctx, newMemory(mine, "u2", "port is 9090"), target); !errors.Is(err, memory.ErrNotFound) {
+			t.Errorf("replace #%d: %v, want ErrNotFound", target, err)
+		}
+	}
+	if n := count(t, db); n != before {
+		t.Errorf("%d memories after failed replaces, want %d", n, before)
+	}
+	if len(search(t, db, other, "port")) != 1 {
+		t.Error("another project's memory was superseded")
+	}
+}
+
+func TestSupersede(t *testing.T) {
+	ctx := context.Background()
+	db := openTest(t, filepath.Join(t.TempDir(), "t.db"))
+	mine, other := addProject(t, db), addProject(t, db)
+	old := remember(t, db, mine, "port is 80")
+	current := remember(t, db, mine, "port is 8080")
+	theirs := remember(t, db, other, "port is 22")
+
+	for _, target := range []int64{theirs, current + 100, current} {
+		if err := db.Supersede(ctx, mine, target, current); !errors.Is(err, memory.ErrNotFound) {
+			t.Errorf("supersede #%d: %v, want ErrNotFound", target, err)
+		}
+	}
+	if err := db.Supersede(ctx, mine, old, current); err != nil {
+		t.Fatal(err)
+	}
+	if got := search(t, db, mine, "port"); len(got) != 1 || got[0].ID != current {
+		t.Fatalf("got %+v", got)
+	}
+	if err := db.Supersede(ctx, mine, old, current); !errors.Is(err, memory.ErrNotFound) {
+		t.Errorf("supersede twice: %v, want ErrNotFound", err)
+	}
+}
+
+func TestFindSame(t *testing.T) {
+	ctx := context.Background()
+	db := openTest(t, filepath.Join(t.TempDir(), "t.db"))
+	mine, other := addProject(t, db), addProject(t, db)
+	id := remember(t, db, mine, "port is 80")
+	remember(t, db, other, "their port")
+
+	find := func(kind, content string) int64 {
+		t.Helper()
+		got, err := db.FindSame(ctx, mine, kind, content)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if got := find(memory.KindFact, "port is 80"); got != id {
+		t.Errorf("got #%d, want #%d", got, id)
+	}
+	for _, c := range [][2]string{{"gotcha", "port is 80"}, {memory.KindFact, "port is 8"}, {memory.KindFact, "their port"}} {
+		if got := find(c[0], c[1]); got != 0 {
+			t.Errorf("%v: got #%d, want none", c, got)
+		}
+	}
+	if err := db.Supersede(ctx, mine, id, remember(t, db, mine, "port is 8080")); err != nil {
+		t.Fatal(err)
+	}
+	if got := find(memory.KindFact, "port is 80"); got != 0 {
+		t.Errorf("superseded: got #%d, want none", got)
+	}
+}
+
+func TestSimilar(t *testing.T) {
+	ctx := context.Background()
+	db := openTest(t, filepath.Join(t.TempDir(), "t.db"))
+	mine, other := addProject(t, db), addProject(t, db)
+	old := remember(t, db, mine, "deploy needs a token")
+	current := remember(t, db, mine, "deploy needs the staging token")
+	remember(t, db, mine, "the api is in go")
+	remember(t, db, other, "deploy needs a token")
+	if err := db.Supersede(ctx, mine, old, current); err != nil {
+		t.Fatal(err)
+	}
+
+	similar := func(content string, limit int) []memory.Memory {
+		t.Helper()
+		got, err := db.Similar(ctx, mine, content, limit)
+		if err != nil {
+			t.Fatalf("similar %q: %v", content, err)
+		}
+		return got
+	}
+	// One shared word is enough to be a candidate.
+	if got := similar(`never "deploy" on friday (NOT) *`, 10); len(got) != 1 || got[0].ID != current {
+		t.Errorf("got %+v", got)
+	}
+	// Words under four characters are ignored.
+	if got := similar("the api is in go - *", 10); len(got) != 0 {
+		t.Errorf("short words: got %+v", got)
+	}
+	if got := similar("deploy", 0); len(got) != 0 {
+		t.Errorf("limit 0: got %+v", got)
+	}
+}
+
+func TestDeleteErasesText(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "t.db")
+	db := openTest(t, path)
+	p := addProject(t, db)
+	const secret = "the password is zyzzyvaquux"
+	// Neighbours make FTS5 build and merge index segments around the entry.
+	for i := range 20 {
+		remember(t, db, p, fmt.Sprintf("earlier note %d", i))
+	}
+	id := remember(t, db, p, secret)
+	for i := range 20 {
+		remember(t, db, p, fmt.Sprintf("later note %d", i))
+	}
+
+	if err := db.Delete(context.Background(), p, id); err != nil {
+		t.Fatal(err)
+	}
+	if got := search(t, db, p, "zyzzyvaquux"); len(got) != 0 {
+		t.Fatalf("got %+v", got)
+	}
+	// The database is still open, so the WAL file has not been removed.
+	for _, name := range []string{path, path + "-wal"} {
+		data, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The index may share a prefix with the previous word, so look for a tail.
+		if bytes.Contains(data, []byte("zzyvaquux")) {
+			t.Errorf("%s still contains the deleted text", filepath.Base(name))
+		}
+	}
+	if len(search(t, db, p, "later note")) == 0 {
+		t.Error("other memories are gone")
+	}
+}
+
+func TestDeleteOnlyInOwnProject(t *testing.T) {
+	db := openTest(t, filepath.Join(t.TempDir(), "t.db"))
+	mine, other := addProject(t, db), addProject(t, db)
+	id := remember(t, db, other, "their note")
+
+	for _, target := range []int64{id, id + 1} {
+		if err := db.Delete(context.Background(), mine, target); !errors.Is(err, memory.ErrNotFound) {
+			t.Errorf("delete #%d: %v, want ErrNotFound", target, err)
+		}
+	}
+	if len(search(t, db, other, "note")) != 1 {
+		t.Error("another project's memory was deleted")
+	}
+}
+
+// capEntry is large and different from the others, so that it is not skipped as
+// a duplicate.
+func capEntry(project int64, i int) memory.Memory {
+	return memory.Memory{ProjectID: project, Content: fmt.Sprintf("%s%d", strings.Repeat("word ", 100), i)}
+}
+
+func TestDeleteAtDiskCap(t *testing.T) {
+	db, err := open(context.Background(), filepath.Join(t.TempDir(), "t.db"), 64*pageSize)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	p := addProject(t, db)
+	s := memory.NewService(db)
+
+	var ids []int64
+	for {
+		saved, err := s.Remember(context.Background(), capEntry(p, len(ids)), 0)
+		if err != nil {
+			if !strings.Contains(err.Error(), "database is full") {
+				t.Fatal(err)
+			}
+			break
+		}
+		ids = append(ids, saved.ID)
+		if len(ids) > 1000 {
+			t.Fatal("cap not enforced")
+		}
+	}
+	for _, id := range ids {
+		if err := db.Delete(context.Background(), p, id); err != nil {
+			t.Fatalf("delete #%d of %d: %v", id, len(ids), err)
+		}
+	}
+}
+
 func TestDiskCap(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "t.db")
 	db, err := open(context.Background(), path, 64*pageSize)
@@ -139,7 +362,7 @@ func TestDiskCap(t *testing.T) {
 	s := memory.NewService(db)
 
 	for i := 0; ; i++ {
-		_, err := s.Remember(context.Background(), memory.Memory{ProjectID: p, Content: strings.Repeat("word ", 100)})
+		_, err := s.Remember(context.Background(), capEntry(p, i), 0)
 		if err != nil {
 			if !strings.Contains(err.Error(), "database is full") {
 				t.Fatal(err)
@@ -157,6 +380,7 @@ func TestDefaultPragmas(t *testing.T) {
 	for pragma, want := range map[string]string{
 		"journal_mode": "wal", "page_size": "4096", "max_page_count": "25600",
 		"journal_size_limit": "4194304", "busy_timeout": "5000", "foreign_keys": "1",
+		"secure_delete": "1",
 	} {
 		var got string
 		if err := db.db.QueryRow("PRAGMA " + pragma).Scan(&got); err != nil {

@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/alexnakagama/inktrace/internal/memory"
@@ -19,8 +20,9 @@ import (
 const usage = `inktrace: shared memory for AI coding agents
 
 Usage:
-  inktrace remember [--kind decision|fact|preference|gotcha] "text"
+  inktrace remember [--kind decision|fact|preference|gotcha] [--supersedes ID] "text"
   inktrace recall "words"
+  inktrace forget ID
 
 Memories belong to the project of the current directory. The database is
 ~/.local/share/inktrace/inktrace.db, or the file named by INKTRACE_DB.
@@ -44,10 +46,15 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet(command, flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	var kind string
+	var supersedes int64
 	switch command {
 	case "remember":
 		flags.StringVar(&kind, "kind", "", "")
-	case "recall":
+		flags.Func("supersedes", "", func(s string) (err error) {
+			supersedes, err = parseID(s)
+			return err
+		})
+	case "recall", "forget":
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, usage)
 		return exitOK
@@ -63,19 +70,40 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "inktrace: %v\n\n%s", err, usage)
 		return exitUsage
 	}
-	if flags.NArg() == 0 || command == "remember" && flags.NArg() > 1 {
+	var forget int64
+	switch {
+	case command == "forget":
+		if flags.NArg() != 1 {
+			fmt.Fprintf(stderr, "inktrace: forget takes one id\n\n%s", usage)
+			return exitUsage
+		}
+		var err error
+		if forget, err = parseID(flags.Arg(0)); err != nil {
+			fmt.Fprintf(stderr, "inktrace: %v\n\n%s", err, usage)
+			return exitUsage
+		}
+	case flags.NArg() == 0 || command == "remember" && flags.NArg() > 1:
 		fmt.Fprintf(stderr, "inktrace: %s takes one quoted text, after any flags\n\n%s", command, usage)
 		return exitUsage
 	}
 
-	if err := run(ctx, command, kind, strings.Join(flags.Args(), " "), stdout, stderr); err != nil {
+	if err := run(ctx, command, kind, strings.Join(flags.Args(), " "), supersedes, forget, stdout, stderr); err != nil {
 		fmt.Fprintf(stderr, "inktrace: %v\n", err)
 		return exitError
 	}
 	return exitOK
 }
 
-func run(ctx context.Context, command, kind, text string, stdout, stderr io.Writer) error {
+// parseID reads a memory id written as 12 or #12.
+func parseID(s string) (int64, error) {
+	id, err := strconv.ParseInt(strings.TrimPrefix(s, "#"), 10, 64)
+	if err != nil || id <= 0 {
+		return 0, fmt.Errorf("invalid id %q", s)
+	}
+	return id, nil
+}
+
+func run(ctx context.Context, command, kind, text string, supersedes, forget int64, stdout, stderr io.Writer) error {
 	dir, err := os.Getwd()
 	if err != nil {
 		return err
@@ -100,11 +128,17 @@ func run(ctx context.Context, command, kind, text string, stdout, stderr io.Writ
 	service := memory.NewService(db)
 
 	if command == "remember" {
-		saved, err := service.Remember(ctx, memory.Memory{ProjectID: id, Kind: kind, Content: text})
+		saved, err := service.Remember(ctx, memory.Memory{ProjectID: id, Kind: kind, Content: text}, supersedes)
 		if err != nil {
 			return err
 		}
-		_, err = fmt.Fprintf(stdout, "saved #%d\n", saved)
+		return printSaved(stdout, saved, supersedes)
+	}
+	if command == "forget" {
+		if err := service.Forget(ctx, id, forget); err != nil {
+			return err
+		}
+		_, err = fmt.Fprintf(stdout, "forgot #%d\n", forget)
 		return err
 	}
 	found, err := service.Recall(ctx, id, text)
@@ -116,6 +150,22 @@ func run(ctx context.Context, command, kind, text string, stdout, stderr io.Writ
 		return nil
 	}
 	_, err = io.WriteString(stdout, found)
+	return err
+}
+
+func printSaved(w io.Writer, saved memory.Saved, supersedes int64) error {
+	line := fmt.Sprintf("saved #%d", saved.ID)
+	if saved.Duplicate {
+		line = fmt.Sprintf("already saved as #%d", saved.ID)
+	}
+	if supersedes != 0 && supersedes != saved.ID {
+		line += fmt.Sprintf(", superseding #%d", supersedes)
+	}
+	if saved.Similar != "" {
+		line += "\nsimilar entries (to replace one, run the same command with --supersedes ID):\n" +
+			strings.TrimSuffix(saved.Similar, "\n")
+	}
+	_, err := fmt.Fprintln(w, line)
 	return err
 }
 

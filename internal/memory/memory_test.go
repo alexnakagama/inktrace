@@ -3,6 +3,7 @@ package memory
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -12,6 +13,32 @@ type fakeStore struct {
 	added []Memory
 	found []Memory
 	err   error
+
+	deleted []int64
+
+	same       int64
+	similar    []Memory
+	replaced   []int64
+	superseded [][2]int64
+}
+
+func (f *fakeStore) Replace(_ context.Context, m Memory, oldID int64) (int64, error) {
+	f.added = append(f.added, m)
+	f.replaced = append(f.replaced, oldID)
+	return int64(len(f.added)), f.err
+}
+
+func (f *fakeStore) Supersede(_ context.Context, _, oldID, newID int64) error {
+	f.superseded = append(f.superseded, [2]int64{oldID, newID})
+	return f.err
+}
+
+func (f *fakeStore) FindSame(context.Context, int64, string, string) (int64, error) {
+	return f.same, f.err
+}
+
+func (f *fakeStore) Similar(context.Context, int64, string, int) ([]Memory, error) {
+	return f.similar, f.err
 }
 
 func (f *fakeStore) Add(_ context.Context, m Memory) (int64, error) {
@@ -21,6 +48,41 @@ func (f *fakeStore) Add(_ context.Context, m Memory) (int64, error) {
 
 func (f *fakeStore) Search(context.Context, int64, string, int) ([]Memory, error) {
 	return f.found, f.err
+}
+
+func (f *fakeStore) Delete(_ context.Context, _, id int64) error {
+	f.deleted = append(f.deleted, id)
+	return f.err
+}
+
+func TestForget(t *testing.T) {
+	tests := []struct {
+		name        string
+		project, id int64
+		storeErr    error
+		ok, deletes bool
+	}{
+		{"found", 1, 7, nil, true, true},
+		{"not found", 1, 7, ErrNotFound, false, true},
+		{"zero id", 1, 0, nil, false, false},
+		{"negative id", 1, -7, nil, false, false},
+		{"no project", 0, 7, nil, false, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			store := &fakeStore{err: tt.storeErr}
+			err := NewService(store).Forget(context.Background(), tt.project, tt.id)
+			if (err == nil) != tt.ok {
+				t.Fatalf("error = %v, want ok = %v", err, tt.ok)
+			}
+			if tt.storeErr != nil && !errors.Is(err, tt.storeErr) {
+				t.Errorf("error = %v, want %v", err, tt.storeErr)
+			}
+			if (len(store.deleted) == 1) != tt.deletes {
+				t.Errorf("deleted = %v", store.deleted)
+			}
+		})
+	}
 }
 
 func TestRemember(t *testing.T) {
@@ -42,7 +104,7 @@ func TestRemember(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			store := &fakeStore{}
-			_, err := NewService(store).Remember(context.Background(), tt.in)
+			_, err := NewService(store).Remember(context.Background(), tt.in, 0)
 			if (err == nil) != tt.ok {
 				t.Fatalf("error = %v, want ok = %v", err, tt.ok)
 			}
@@ -60,10 +122,74 @@ func TestRemember(t *testing.T) {
 	}
 }
 
+func TestRememberDuplicate(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		supersedes int64
+		superseded [][2]int64
+	}{
+		{"plain", 0, nil},
+		{"supersedes another", 3, [][2]int64{{3, 7}}},
+		{"supersedes itself", 7, nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			store := &fakeStore{same: 7}
+			got, err := NewService(store).Remember(context.Background(), Memory{ProjectID: 1, Content: "x"}, tt.supersedes)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != (Saved{ID: 7, Duplicate: true}) || len(store.added) != 0 {
+				t.Errorf("got %+v, added %v", got, store.added)
+			}
+			if !slices.Equal(store.superseded, tt.superseded) {
+				t.Errorf("superseded = %v, want %v", store.superseded, tt.superseded)
+			}
+		})
+	}
+}
+
+func TestRememberSupersedes(t *testing.T) {
+	store := &fakeStore{similar: []Memory{{ID: 4, ProjectID: 1, Kind: KindFact, Content: "port is 80"}}}
+	s := NewService(store)
+	got, err := s.Remember(context.Background(), Memory{ProjectID: 1, Content: "port is 8080"}, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(store.replaced, []int64{4}) || got.Similar != "" {
+		t.Errorf("replaced = %v, got %+v", store.replaced, got)
+	}
+	if _, err := s.Remember(context.Background(), Memory{ProjectID: 1, Content: "x"}, -1); err == nil {
+		t.Error("negative id: want error")
+	}
+}
+
+func TestRememberListsSimilar(t *testing.T) {
+	entry := func(id, project int64, content string) Memory {
+		return Memory{ID: id, ProjectID: project, Kind: KindFact, Content: content}
+	}
+	store := &fakeStore{similar: []Memory{
+		entry(1, 2, "deploy needs the token"),
+		entry(2, 1, "deploy uses another thing entirely"),
+		entry(3, 1, "Deploy needs a token."),
+		entry(4, 1, "deploy needs the token now"),
+		entry(5, 1, "the token"),
+		entry(6, 1, "deploy needs the token"),
+	}}
+	got, err := NewService(store).Remember(context.Background(), Memory{ProjectID: 1, Content: "deploy needs the token"}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Exactly half is enough for #5; only three are shown.
+	want := "#3 [fact] Deploy needs a token.\n#4 [fact] deploy needs the token now\n#5 [fact] the token\n"
+	if got.Similar != want {
+		t.Errorf("similar = %q, want %q", got.Similar, want)
+	}
+}
+
 func TestStoreErrorsAreReturned(t *testing.T) {
 	boom := errors.New("boom")
 	s := NewService(&fakeStore{err: boom})
-	if _, err := s.Remember(context.Background(), Memory{ProjectID: 1, Content: "x"}); !errors.Is(err, boom) {
+	if _, err := s.Remember(context.Background(), Memory{ProjectID: 1, Content: "x"}, 0); !errors.Is(err, boom) {
 		t.Fatalf("Remember error = %v", err)
 	}
 	if _, err := s.Recall(context.Background(), 1, "x"); !errors.Is(err, boom) {

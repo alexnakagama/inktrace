@@ -51,6 +51,56 @@ func TestProjectsStaySeparate(t *testing.T) {
 	}
 }
 
+func TestForget(t *testing.T) {
+	isolate(t)
+	mine, other := t.TempDir(), t.TempDir()
+	for _, text := range []string{"first note", "second note"} {
+		if code, _, errOut := runIn(t, mine, "remember", text); code != 0 {
+			t.Fatalf("remember: %d %q", code, errOut)
+		}
+	}
+
+	if code, out, errOut := runIn(t, other, "forget", "1"); code != exitError || out != "" || !strings.Contains(errOut, "not found") {
+		t.Errorf("other project: %d %q %q", code, out, errOut)
+	}
+	for _, arg := range []string{"1", "#2"} {
+		want := "forgot #" + strings.TrimPrefix(arg, "#") + "\n"
+		if code, out, errOut := runIn(t, mine, "forget", arg); code != exitOK || out != want {
+			t.Errorf("forget %s: %d %q %q", arg, code, out, errOut)
+		}
+	}
+	if code, out, _ := runIn(t, mine, "recall", "note"); code != exitOK || out != "" {
+		t.Errorf("recall after forget: %d %q", code, out)
+	}
+}
+
+func TestSupersedes(t *testing.T) {
+	isolate(t)
+	dir := t.TempDir()
+	const hint = "similar entries (to replace one, run the same command with --supersedes ID):\n"
+
+	for _, step := range []struct {
+		args []string
+		out  string
+	}{
+		{[]string{"remember", "the server port is 80"}, "saved #1\n"},
+		{[]string{"remember", "the server port is 80"}, "already saved as #1\n"},
+		{[]string{"remember", "the server port is 8080"}, "saved #2\n" + hint + "#1 [fact] the server port is 80\n"},
+		// Rerunning with the flag links the old entry to the one just saved.
+		{[]string{"remember", "--supersedes", "1", "the server port is 8080"}, "already saved as #2, superseding #1\n"},
+		{[]string{"remember", "--supersedes", "#2", "tests need docker"}, "saved #3, superseding #2\n"},
+		{[]string{"recall", "port"}, ""},
+	} {
+		if code, out, errOut := runIn(t, dir, step.args...); code != exitOK || out != step.out {
+			t.Errorf("%q: %d %q %q, want %q", step.args, code, out, errOut, step.out)
+		}
+	}
+	code, out, errOut := runIn(t, dir, "remember", "--supersedes", "1", "something else")
+	if code != exitError || out != "" || !strings.Contains(errOut, "not found") {
+		t.Errorf("superseded twice: %d %q %q", code, out, errOut)
+	}
+}
+
 func TestErrors(t *testing.T) {
 	root := isolate(t)
 	for _, tt := range []struct {
@@ -58,10 +108,19 @@ func TestErrors(t *testing.T) {
 		code int
 	}{
 		{nil, exitUsage},
-		{[]string{"forget", "1"}, exitUsage},
+		{[]string{"prune"}, exitUsage},
+		{[]string{"forget"}, exitUsage},
+		{[]string{"forget", "1", "2"}, exitUsage},
+		{[]string{"forget", "one"}, exitUsage},
+		{[]string{"forget", "0"}, exitUsage},
+		{[]string{"forget", "##1"}, exitUsage},
+		{[]string{"forget", "1"}, exitError},
 		{[]string{"remember"}, exitUsage},
 		{[]string{"remember", "text", "--kind", "fact"}, exitUsage},
 		{[]string{"recall", "--kind", "fact", "x"}, exitUsage},
+		{[]string{"recall", "--supersedes", "1", "x"}, exitUsage},
+		{[]string{"remember", "--supersedes", "one", "x"}, exitUsage},
+		{[]string{"remember", "--supersedes", "0", "x"}, exitUsage},
 		{[]string{"remember", "--kind", "nope", "x"}, exitError},
 		{[]string{"remember", " "}, exitError},
 	} {

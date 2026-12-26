@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
@@ -32,6 +33,9 @@ const (
 	busyTimeout  = 5 * time.Second
 	retryBackoff = 10 * time.Millisecond
 )
+
+// similarWordChars is the shortest word Similar looks for.
+const similarWordChars = 4
 
 // DB is a memory.Store backed by SQLite.
 type DB struct {
@@ -69,6 +73,8 @@ func open(ctx context.Context, path string, limit int) (*DB, error) {
 			fmt.Sprintf("journal_size_limit(%d)", maxWALBytes),
 			fmt.Sprintf("max_page_count(%d)", limit/pageSize),
 			"foreign_keys(1)",
+			// Overwrite deleted content, so that forgetting erases it.
+			"secure_delete(1)",
 		},
 	}
 	dsn := url.URL{Scheme: "file", Path: path, RawQuery: query.Encode()}
@@ -136,36 +142,174 @@ func (d *DB) Close() error {
 	return d.db.Close()
 }
 
+// execer is what *sql.DB and *sql.Tx share for writing.
+type execer interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
 // Add saves m and returns its new id.
 func (d *DB) Add(ctx context.Context, m memory.Memory) (int64, error) {
+	id, err := insert(ctx, d.db, m)
+	if err != nil {
+		return 0, fmt.Errorf("add memory: %w", fullError(err))
+	}
+	return id, nil
+}
+
+// Replace saves m and marks the entry oldID as superseded by it. It saves
+// nothing and returns memory.ErrNotFound unless oldID is a current memory of
+// m's project.
+func (d *DB) Replace(ctx context.Context, m memory.Memory, oldID int64) (int64, error) {
+	tx, err := d.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, fmt.Errorf("replace memory: %w", err)
+	}
+	defer tx.Rollback()
+	id, err := insert(ctx, tx, m)
+	if err != nil {
+		return 0, fmt.Errorf("replace memory: %w", fullError(err))
+	}
+	if err := supersede(ctx, tx, m.ProjectID, oldID, id); err != nil {
+		return 0, fmt.Errorf("replace memory: %w", fullError(err))
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("replace memory: %w", fullError(err))
+	}
+	return id, nil
+}
+
+// Supersede marks the entry oldID as superseded by newID. It returns
+// memory.ErrNotFound unless oldID is a current memory of the project.
+func (d *DB) Supersede(ctx context.Context, projectID, oldID, newID int64) error {
+	if err := supersede(ctx, d.db, projectID, oldID, newID); err != nil {
+		return fmt.Errorf("supersede memory: %w", fullError(err))
+	}
+	return nil
+}
+
+func insert(ctx context.Context, e execer, m memory.Memory) (int64, error) {
 	files := m.Files
 	if files == nil {
 		files = []string{}
 	}
 	encoded, err := json.Marshal(files)
 	if err != nil {
-		return 0, fmt.Errorf("add memory: %w", err)
+		return 0, err
 	}
-	res, err := d.db.ExecContext(ctx, `
+	res, err := e.ExecContext(ctx, `
 		INSERT INTO memories
 			(uid, scope, project_id, kind, content, agent, session, "commit", files, created_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		m.UID, m.Scope, m.ProjectID, m.Kind, m.Content, m.Agent, m.Session, m.Commit,
 		string(encoded), m.CreatedAt.Unix())
-	if isCode(err, sqlite3.SQLITE_FULL) {
-		return 0, fmt.Errorf("add memory: database is full (cap %d MB) or the disk is: %w", maxBytes>>20, err)
-	}
 	if err != nil {
-		return 0, fmt.Errorf("add memory: %w", err)
+		return 0, err
 	}
 	return res.LastInsertId()
+}
+
+func supersede(ctx context.Context, e execer, projectID, oldID, newID int64) error {
+	// An entry never supersedes itself, which would only hide it. That can
+	// happen in Replace when oldID did not exist before the insert.
+	res, err := e.ExecContext(ctx, `
+		UPDATE memories SET superseded_by = ?
+		WHERE id = ? AND id <> ? AND project_id = ? AND superseded_by IS NULL`,
+		newID, oldID, newID, projectID)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return memory.ErrNotFound
+	}
+	return nil
+}
+
+func fullError(err error) error {
+	if isCode(err, sqlite3.SQLITE_FULL) {
+		return fmt.Errorf("database is full (cap %d MB) or the disk is: %w", maxBytes>>20, err)
+	}
+	return err
+}
+
+// FindSame returns the id of a current memory of the project with this kind and
+// content, or 0 if there is none.
+func (d *DB) FindSame(ctx context.Context, projectID int64, kind, content string) (int64, error) {
+	var id int64
+	err := d.db.QueryRowContext(ctx, `
+		SELECT id FROM memories
+		WHERE project_id = ? AND kind = ? AND content = ? AND superseded_by IS NULL
+		ORDER BY id DESC
+		LIMIT 1`, projectID, kind, content).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("find memory: %w", err)
+	}
+	return id, nil
+}
+
+// Delete erases one memory of the project, returning memory.ErrNotFound if the
+// project has no memory with that id.
+func (d *DB) Delete(ctx context.Context, projectID, id int64) error {
+	tx, err := d.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("delete memory: %w", err)
+	}
+	defer tx.Rollback()
+	// Without this, FTS5 keeps the words of a deleted entry in its index.
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO memories_fts (memories_fts, rank) VALUES ('secure-delete', 1)`); err != nil {
+		return fmt.Errorf("delete memory: %w", err)
+	}
+	res, err := tx.ExecContext(ctx, `DELETE FROM memories WHERE id = ? AND project_id = ?`, id, projectID)
+	if err != nil {
+		return fmt.Errorf("delete memory: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("delete memory: %w", err)
+	}
+	if n == 0 {
+		return memory.ErrNotFound
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("delete memory: %w", err)
+	}
+	// The WAL still holds the old pages. The memory is already deleted, so a
+	// checkpoint blocked by another process is not an error: a later one will
+	// clear them.
+	_, _ = d.db.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`)
+	return nil
 }
 
 // Search returns up to limit current memories of one project that contain
 // every word of query, best matches first.
 func (d *DB) Search(ctx context.Context, projectID int64, query string, limit int) ([]memory.Memory, error) {
-	match := matchExpression(query)
-	if match == "" || limit <= 0 {
+	found, err := d.match(ctx, projectID, strings.Join(quotedWords(query, 1), " "), limit)
+	if err != nil {
+		return nil, fmt.Errorf("search memories: %w", err)
+	}
+	return found, nil
+}
+
+// Similar returns up to limit current memories of one project that share any
+// word with content, best matches first. Short words are ignored: they are too
+// common to tell entries apart.
+func (d *DB) Similar(ctx context.Context, projectID int64, content string, limit int) ([]memory.Memory, error) {
+	found, err := d.match(ctx, projectID, strings.Join(quotedWords(content, similarWordChars), " OR "), limit)
+	if err != nil {
+		return nil, fmt.Errorf("similar memories: %w", err)
+	}
+	return found, nil
+}
+
+func (d *DB) match(ctx context.Context, projectID int64, expression string, limit int) ([]memory.Memory, error) {
+	if expression == "" || limit <= 0 {
 		return nil, nil
 	}
 	rows, err := d.db.QueryContext(ctx, `
@@ -175,9 +319,9 @@ func (d *DB) Search(ctx context.Context, projectID int64, query string, limit in
 		JOIN memories m ON m.id = memories_fts.rowid
 		WHERE memories_fts MATCH ? AND m.project_id = ? AND m.superseded_by IS NULL
 		ORDER BY memories_fts.rank, m.id DESC
-		LIMIT ?`, match, projectID, limit)
+		LIMIT ?`, expression, projectID, limit)
 	if err != nil {
-		return nil, fmt.Errorf("search memories: %w", err)
+		return nil, err
 	}
 	defer rows.Close()
 
@@ -188,30 +332,35 @@ func (d *DB) Search(ctx context.Context, projectID int64, query string, limit in
 		var created int64
 		if err := rows.Scan(&m.ID, &m.UID, &m.Scope, &m.ProjectID, &m.Kind, &m.Content,
 			&m.Agent, &m.Session, &m.Commit, &files, &created); err != nil {
-			return nil, fmt.Errorf("search memories: %w", err)
+			return nil, err
 		}
 		if err := json.Unmarshal([]byte(files), &m.Files); err != nil {
-			return nil, fmt.Errorf("search memories: files of #%d: %w", m.ID, err)
+			return nil, fmt.Errorf("files of #%d: %w", m.ID, err)
 		}
 		m.CreatedAt = time.Unix(created, 0).UTC()
 		found = append(found, m)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("search memories: %w", err)
+		return nil, err
 	}
 	return found, nil
 }
 
-// matchExpression quotes every word so that none is read as FTS5 syntax. Words
-// without a letter or digit are dropped: they would match nothing.
-func matchExpression(query string) string {
-	words := strings.FieldsFunc(query, func(r rune) bool { return unicode.IsSpace(r) || r == 0 })
+// quotedWords quotes every word so that none is read as FTS5 syntax. Words with
+// fewer than minChars characters, or without a letter or digit, are dropped: the
+// latter would match nothing.
+func quotedWords(text string, minChars int) []string {
+	words := strings.FieldsFunc(text, func(r rune) bool { return unicode.IsSpace(r) || r == 0 })
 	var quoted []string
+	// A repeated word changes no result but makes the query much slower.
+	seen := map[string]bool{}
 	for _, w := range words {
-		if strings.IndexFunc(w, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsNumber(r) }) < 0 {
+		if seen[w] || utf8.RuneCountInString(w) < minChars ||
+			strings.IndexFunc(w, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsNumber(r) }) < 0 {
 			continue
 		}
+		seen[w] = true
 		quoted = append(quoted, `"`+strings.ReplaceAll(w, `"`, `""`)+`"`)
 	}
-	return strings.Join(quoted, " ")
+	return quoted
 }
