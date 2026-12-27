@@ -90,6 +90,9 @@ func open(ctx context.Context, path string, limit int) (*DB, error) {
 	deadline := time.Now().Add(busyTimeout)
 	for {
 		err = migrate(ctx, db)
+		if err == nil {
+			err = stemIndex(ctx, db)
+		}
 		if err == nil || !isCode(err, sqlite3.SQLITE_BUSY) || time.Now().After(deadline) {
 			break
 		}
@@ -142,6 +145,66 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		return err
 	}
 	return tx.Commit()
+}
+
+// stemIndex rebuilds a search index created without stemming. It has its own
+// transaction because SQLITE_FULL ends the whole one, which must not undo
+// migrate. A database too full for the rebuild keeps its old index, which still
+// works.
+func stemIndex(ctx context.Context, db *sql.DB) error {
+	// Checked first without a transaction, which would take the write lock on
+	// every open.
+	if done, err := stemmed(ctx, db); err != nil || done {
+		return err
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	// Another process may have rebuilt it while this one waited for the lock.
+	if done, err := stemmed(ctx, tx); err != nil || done {
+		return err
+	}
+	var pages, free, limit int
+	for pragma, dest := range map[string]*int{
+		"page_count": &pages, "freelist_count": &free, "max_page_count": &limit,
+	} {
+		if err := tx.QueryRowContext(ctx, "PRAGMA "+pragma).Scan(dest); err != nil {
+			return err
+		}
+	}
+	// A rebuild that runs out of room takes seconds, on every open.
+	if limit-pages+free < limit/4 {
+		return nil
+	}
+	// The schema creates the dropped table again, and nothing else.
+	for _, statement := range []string{
+		`DROP TABLE memories_fts`,
+		schema,
+		`INSERT INTO memories_fts (memories_fts) VALUES ('rebuild')`,
+	} {
+		if _, err = tx.ExecContext(ctx, statement); err != nil {
+			break
+		}
+	}
+	if err == nil {
+		err = tx.Commit()
+	}
+	if isCode(err, sqlite3.SQLITE_FULL) {
+		return nil
+	}
+	return err
+}
+
+// stemmed reports whether the search index matches English word forms.
+func stemmed(ctx context.Context, q interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}) (bool, error) {
+	var definition string
+	err := q.QueryRowContext(ctx,
+		`SELECT sql FROM sqlite_master WHERE name = 'memories_fts'`).Scan(&definition)
+	return strings.Contains(definition, "porter"), err
 }
 
 // hasColumn reports whether the memories table has the column.
@@ -458,6 +521,20 @@ func (d *DB) Search(ctx context.Context, projectID int64, query string, limit in
 	return found, nil
 }
 
+// SearchAny is Search for entries that contain any word of query of two or more
+// characters.
+func (d *DB) SearchAny(ctx context.Context, projectID int64, query string, limit int) ([]memory.Memory, error) {
+	found, err := d.match(ctx, projectID, anyWord(query), limit)
+	if err != nil {
+		return nil, fmt.Errorf("search any word: %w", err)
+	}
+	return found, nil
+}
+
+func anyWord(query string) string {
+	return strings.Join(quotedWords(query, 2), " OR ")
+}
+
 // Similar returns up to limit current memories of one project, global ones
 // included, that share any word with content, best matches first. Short words are ignored: they are too
 // common to tell entries apart.
@@ -519,20 +596,33 @@ func (d *DB) Recent(ctx context.Context, projectID int64, kinds []string, limit 
 
 // SearchAll is Search across every project, naming the project of each entry.
 func (d *DB) SearchAll(ctx context.Context, query string, limit int) ([]memory.Memory, error) {
-	expression := strings.Join(quotedWords(query, 1), " ")
+	found, err := d.matchAll(ctx, strings.Join(quotedWords(query, 1), " "), limit)
+	if err != nil {
+		return nil, fmt.Errorf("search all memories: %w", err)
+	}
+	return found, nil
+}
+
+// SearchAllAny is SearchAny across every project, naming the project of each
+// entry.
+func (d *DB) SearchAllAny(ctx context.Context, query string, limit int) ([]memory.Memory, error) {
+	found, err := d.matchAll(ctx, anyWord(query), limit)
+	if err != nil {
+		return nil, fmt.Errorf("search any word in all memories: %w", err)
+	}
+	return found, nil
+}
+
+func (d *DB) matchAll(ctx context.Context, expression string, limit int) ([]memory.Memory, error) {
 	if expression == "" || limit <= 0 {
 		return nil, nil
 	}
-	found, err := d.queryAny(ctx, `
+	return d.queryAny(ctx, `
 		FROM memories_fts
 		JOIN memories m ON m.id = memories_fts.rowid
 		WHERE memories_fts MATCH ? AND m.superseded_by IS NULL
 		ORDER BY memories_fts.rank, m.id DESC
 		LIMIT ?`, expression, limit)
-	if err != nil {
-		return nil, fmt.Errorf("search all memories: %w", err)
-	}
-	return found, nil
 }
 
 // GetAny is Get across every project, returning memory.ErrNotFound if no current

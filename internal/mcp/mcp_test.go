@@ -100,6 +100,8 @@ func TestTools(t *testing.T) {
 		"saved #2\nsimilar entries (to replace one, call remember again with supersedes set to its id):\n#1 [gotcha] deploy token lives in vault")
 	want(t, s, "remember", map[string]any{"text": "releases are cut on Fridays", "supersedes": 1}, "saved #3, superseding #1")
 	want(t, s, "recall", map[string]any{"query": "Fridays"}, "#3 [fact] releases are cut on Fridays\n")
+	want(t, s, "recall", map[string]any{"query": "Fridays zebra"},
+		"no memory has all of these words; closest matches:\n#3 [fact] releases are cut on Fridays\n")
 	want(t, s, "recall", map[string]any{"id": 3}, "#3 [fact] releases are cut on Fridays\n    saved by: test\n")
 	want(t, s, "forget", map[string]any{"id": 3}, "forgot #3")
 	want(t, s, "recall", map[string]any{"query": "Fridays"}, "no memories found")

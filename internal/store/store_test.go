@@ -99,6 +99,54 @@ func TestAddAndSearch(t *testing.T) {
 	}
 }
 
+func TestSearchMatchesWordForms(t *testing.T) {
+	db := openTest(t, filepath.Join(t.TempDir(), "t.db"))
+	p := addProject(t, db)
+	remember(t, db, p, "Tests fail without a timezone")
+
+	if got := search(t, db, p, "failing test"); len(got) != 1 {
+		t.Fatalf("found %d, want 1", len(got))
+	}
+}
+
+func TestSearchAny(t *testing.T) {
+	ctx := context.Background()
+	db := openTest(t, filepath.Join(t.TempDir(), "t.db"))
+	mine, other := addProject(t, db), addProject(t, db)
+	one := remember(t, db, mine, "the timezone is UTC")
+	two := remember(t, db, mine, "a timezone test fails")
+	theirs := remember(t, db, other, "timezone test of another project")
+	old := remember(t, db, mine, "timezone test outdated")
+	if _, err := db.Replace(ctx, newMemory(mine, "next", "replacement"), old); err != nil {
+		t.Fatal(err)
+	}
+	ids := func(found []memory.Memory, err error) []int64 {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []int64
+		for _, m := range found {
+			got = append(got, m.ID)
+		}
+		return got
+	}
+
+	// One-character words are ignored.
+	const query = "timezone test a bug"
+	if got := ids(db.SearchAny(ctx, mine, query, 10)); !slices.Equal(got, []int64{two, one}) {
+		t.Errorf("SearchAny = %v, want %v", got, []int64{two, one})
+	}
+	all := ids(db.SearchAllAny(ctx, query, 10))
+	slices.Sort(all)
+	if want := []int64{one, two, theirs}; !slices.Equal(all, want) {
+		t.Errorf("SearchAllAny = %v, want %v", all, want)
+	}
+	if got := ids(db.SearchAny(ctx, mine, "a ?!", 10)); len(got) != 0 {
+		t.Errorf("no usable word: got %v", got)
+	}
+}
+
 func TestSearchTreatsSyntaxAsText(t *testing.T) {
 	db := openTest(t, filepath.Join(t.TempDir(), "t.db"))
 	p := addProject(t, db)
@@ -225,6 +273,91 @@ const oldMemories = `CREATE TABLE memories (
 	superseded_by INTEGER,
 	CHECK ((scope = 'project') = (project_id IS NOT NULL))
 )`
+
+// unstemIndex gives the database the search index it had before stemming.
+func unstemIndex(t *testing.T, db *DB) {
+	t.Helper()
+	for _, statement := range []string{
+		`DROP TABLE memories_fts`,
+		`CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5 (
+			content, content = 'memories', content_rowid = 'id'
+		)`,
+		`INSERT INTO memories_fts (memories_fts) VALUES ('rebuild')`,
+	} {
+		if _, err := db.db.Exec(statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestStemIndexUpgrades(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "t.db")
+	db := openTest(t, path)
+	p := addProject(t, db)
+	unstemIndex(t, db)
+	remember(t, db, p, "Tests fail without a timezone")
+	if got := search(t, db, p, "failing test"); len(got) != 0 {
+		t.Fatalf("old index matched word forms: %+v", got)
+	}
+	db.Close()
+
+	db = openTest(t, path)
+	if got := search(t, db, p, "failing test"); len(got) != 1 {
+		t.Fatalf("after upgrading: found %d, want 1", len(got))
+	}
+	// The triggers keep the new index up to date.
+	id := remember(t, db, p, "deploys run nightly")
+	if got := search(t, db, p, "deploying"); len(got) != 1 {
+		t.Fatalf("added entry: found %d, want 1", len(got))
+	}
+	if err := db.Delete(context.Background(), p, id); err != nil {
+		t.Fatal(err)
+	}
+	if got := search(t, db, p, "deploying"); len(got) != 0 {
+		t.Fatalf("deleted entry: got %+v", got)
+	}
+	db.Close()
+	if got := search(t, openTest(t, path), p, "failing test"); len(got) != 1 {
+		t.Fatalf("after reopening: found %d, want 1", len(got))
+	}
+}
+
+func TestStemIndexKeepsOldIndexWhenNearlyFull(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "t.db")
+	db, err := open(ctx, path, 64*pageSize)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	p := addProject(t, db)
+	unstemIndex(t, db)
+	s := memory.NewService(db)
+	for i := 0; ; i++ {
+		if _, err := s.Remember(ctx, capEntry(p, i), 0); err != nil {
+			if !strings.Contains(err.Error(), "database is full") {
+				t.Fatal(err)
+			}
+			break
+		}
+		if i > 1000 {
+			t.Fatal("cap not enforced")
+		}
+	}
+	db.Close()
+
+	db, err = open(ctx, path, 64*pageSize)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if done, err := stemmed(ctx, db.db); err != nil || done {
+		t.Fatalf("stemmed = %v, %v, want the old index", done, err)
+	}
+	if got := search(t, db, p, "word"); len(got) == 0 {
+		t.Error("old index finds nothing")
+	}
+}
 
 // supersededAt returns when the entry was superseded, or 0 if it has no date.
 func supersededAt(t *testing.T, db *DB, id int64) int64 {

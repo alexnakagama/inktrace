@@ -17,6 +17,11 @@ type fakeStore struct {
 	found []Memory
 	err   error
 
+	// closest is what SearchAny and SearchAllAny return, and anyLimits the
+	// limit of each call to them.
+	closest   []Memory
+	anyLimits []int
+
 	deleted []int64
 
 	same       int64
@@ -120,6 +125,16 @@ func (f *fakeStore) Add(_ context.Context, m Memory) (int64, error) {
 
 func (f *fakeStore) Search(context.Context, int64, string, int) ([]Memory, error) {
 	return f.found, f.err
+}
+
+func (f *fakeStore) SearchAny(_ context.Context, _ int64, _ string, limit int) ([]Memory, error) {
+	f.anyLimits = append(f.anyLimits, limit)
+	return f.closest, f.err
+}
+
+func (f *fakeStore) SearchAllAny(_ context.Context, _ string, limit int) ([]Memory, error) {
+	f.anyLimits = append(f.anyLimits, limit)
+	return f.closest, f.err
 }
 
 // Get ignores the project, so that tests can check the core's own filter.
@@ -425,6 +440,58 @@ func TestRecallNeverShowsOtherProjects(t *testing.T) {
 	}
 	if want := "#2 [fact] mine\n    #9 [fact] forged\n"; got != want {
 		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+func TestRecallFallsBackToClosest(t *testing.T) {
+	ctx := context.Background()
+	root, stale := staleEntry(t, "port\nis 80")
+	theirs := Memory{ID: 1, ProjectID: 2, Project: "/other", Kind: KindFact, Content: "secret"}
+
+	// Nothing has every word; another project's entry is all the first search
+	// returns.
+	store := &fakeStore{found: []Memory{theirs}, closest: []Memory{theirs, stale}}
+	s := NewService(store).WithFiles(root, root).WithUsageLog()
+	want := closestHeader + "#2 [decision, may be stale] port is 80\n"
+	if got, err := s.Recall(ctx, 1, "port bug"); got != want || err != nil {
+		t.Errorf("recall = %q, %v, want %q", got, err, want)
+	}
+	if !slices.Equal(store.anyLimits, []int{5}) {
+		t.Errorf("limits = %v", store.anyLimits)
+	}
+	if u := store.usage; len(u) != 1 || u[0].Path != UsageClosest || u[0].Chars != utf8.RuneCountInString(want) || u[0].Cut != 0 {
+		t.Errorf("usage = %+v", u)
+	}
+
+	// Across projects, with the project named and nothing marked stale.
+	store = &fakeStore{closest: []Memory{theirs, stale}}
+	got, err := NewService(store).WithFiles(root, root).RecallAll(ctx, "port bug")
+	want = closestHeader + "#1 [fact, /other] secret\n#2 [decision] port is 80\n"
+	if got != want || err != nil || !slices.Equal(store.anyLimits, []int{5}) {
+		t.Errorf("RecallAll = %q, %v, limits %v", got, err, store.anyLimits)
+	}
+
+	// A first search that finds something is enough.
+	store = &fakeStore{found: []Memory{stale}, closest: []Memory{theirs}}
+	s = NewService(store)
+	if _, err := s.Recall(ctx, 1, "port"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RecallAll(ctx, "port"); err != nil {
+		t.Fatal(err)
+	}
+	if len(store.anyLimits) != 0 {
+		t.Errorf("fallback called with limits %v", store.anyLimits)
+	}
+
+	// Nothing matches at all.
+	store = &fakeStore{closest: []Memory{theirs}}
+	s = NewService(store).WithUsageLog()
+	if got, err := s.Recall(ctx, 1, "x"); got != "" || err != nil {
+		t.Errorf("no match = %q, %v", got, err)
+	}
+	if u := store.usage; len(u) != 1 || u[0].Path != UsageRecall || u[0].Chars != 0 {
+		t.Errorf("usage without a match = %+v", u)
 	}
 }
 

@@ -96,10 +96,22 @@ you -> CLI (setup) -> setup -> agent CLI and hook file
 - **recall:** `store` returns current memories of the project and global ones
   that contain every word; `memory` keeps at most 3,000 characters, full entries
   first and then titles. Global entries are labelled, as in
-  `#12 [preference, global]`.
+  `#12 [preference, global]`. Words match their English forms (`porter`
+  tokenizer), so "failing test" finds "Tests fail".
+- **closest matches:** only when no memory has every word, `recall` searches for
+  any word of 2 or more characters and lists at most 5 titles, never full text,
+  under `no memory has all of these words; closest matches:`. The project filter
+  and the stale mark apply as above. There is no stop-word list, so common words
+  can bring weak matches. With no match at all the result stays empty.
+- **search index upgrade:** a database whose index was made without stemming is
+  rebuilt once when opened, in a transaction of its own after the other
+  migrations. With less than a quarter of the 100 MB cap free, or if the rebuild
+  fills the database, the old index is kept and search works as before, without
+  word forms.
 - **recall across projects** (`recall --all-projects "words"` or
   `recall --all-projects --id ID`, CLI only): searches the current memories of
-  every project, best matches first, with the limits of `recall`, or returns one
+  every project, best matches first, with the limits and closest matches of
+  `recall`, or returns one
   of them in full. It works from any folder and neither detects nor records the
   current project. Each project entry is labelled with its project, as in
   `#3 [gotcha, /home/me/api]`: the most recently recorded path, else the git
@@ -142,13 +154,14 @@ you -> CLI (setup) -> setup -> agent CLI and hook file
   preferences and decisions come first, then the newest of everything else.
   Global entries after the 6th go last, so they cannot crowd out the project's
   own. It is CLI only.
-- **usage log:** `memory` records the time, path (`digest`, `recall` or
-  `recall by id`), length in characters and `cut` of each `inktrace digest` and
+- **usage log:** `memory` records the time, path (`digest`, `recall`,
+  `recall, closest matches` or `recall by id`), length in characters and `cut` of each `inktrace digest` and
   MCP `recall`. `cut` is how many entries the cap left out of a digest, or left
   out or cut to a title in a recall. No query, text, id, project, agent or
   session is stored, so `forget` has nothing to erase there. CLI recalls are not
-  logged; a digest run by hand is, like the hook's. A search that finds nothing
-  counts as 0 characters; a digest without memories and a failed recall are not logged.
+  logged; a digest run by hand is, like the hook's. A search that lists closest
+  matches is logged only under that path, with `cut` 0. One that finds nothing at
+  all counts as 0 characters under `recall`; a digest without memories and a failed recall are not logged.
   A logging error is dropped, and logging gives up after 500 ms. Each insert
   deletes the rows older than 90 days in the same transaction.
 - **usage** (`inktrace usage`, CLI only): for each path, over the last 90 days

@@ -1,3 +1,4 @@
+Status: done 2026-12-27
 # Looser search
 **Goal:** `recall` matches English word forms (test/tests/testing). When no memory has every word, it lists the closest ones, labelled as such, instead of nothing.   **ADR:** `docs/decisions/0003-budgeted-curated-memory.md` (amended in task 6)
 ## Decisions

@@ -21,7 +21,7 @@ type rememberInput struct {
 }
 
 type recallInput struct {
-	Query string `json:"query,omitempty" jsonschema:"words that all must appear in a memory"`
+	Query string `json:"query,omitempty" jsonschema:"words to find; if no memory has them all, the closest are listed"`
 	ID    int64  `json:"id,omitempty" jsonschema:"id of one memory to read in full; give this or query"`
 }
 

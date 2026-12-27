@@ -99,6 +99,37 @@ Estimates assume about 4 characters per token.
   only on request.
 - Three tools only. Superseding is an option on `remember`.
 
+**Amended 2026-12-27:** search is looser, within the same caps.
+
+- The full-text index stems English words (`porter unicode61`, built into FTS5),
+  so "failing test" finds "Tests fail". Other languages match about as before.
+  The similar-entry threshold did not change, though stemming widens which
+  entries are compared.
+- When no memory has every word, `recall` also searches for any word of 2 or more
+  characters, and lists at most 5 titles under a header that says they are
+  partial matches. A weak match then costs about 150 tokens, not 750.
+- These are logged as `recall, closest matches`. A `recall` that found nothing
+  now means not even one word matched, so count both as possible misses.
+- An existing index is rebuilt once, on open. The rebuild is skipped while less
+  than a quarter of the page cap is free, or if it fills the database; the old
+  index keeps working. At the cap, a rebuild failed after 3.2 s, which every open
+  would have repeated.
+
+Measured with synthetic 60-word memories on a throwaway copy:
+
+| Check | Result |
+| --- | --- |
+| Rebuild at 10,000 memories | 0.26 s |
+| Any-word search at 10,000 | 30 ms |
+| Any-word search at 114,300, old index | 344 ms |
+
+The last is above the 50 ms that would make us revisit this decision, at more
+memories than assumed, and only runs after a search that found nothing. The
+quarter-free threshold is a guess: only an empty enough and a full database were
+measured. A rebuild near it could take seconds, against a 5 s busy timeout for
+other processes and a 10 s hook timeout. An older binary should be able to use
+the new index, but that was not tried.
+
 **Amended 2026-12-27:** `inktrace list` prints every current memory of the
 project and the global ones as one-line titles, with no cap, so a person can
 review them. It is CLI only, so MCP keeps three tools and neither the digest nor

@@ -174,7 +174,10 @@ Size limits:
 What to expect:
 
 - It only knows what you or an agent chose to save.
-- Search matches keywords, so it can miss a memory worded differently.
+- Search matches keywords, and English word forms such as "test" and "testing".
+  When no memory has every word, `recall` lists up to 5 titles of the closest
+  ones and says so; these can be weak matches. It can still miss a memory worded
+  differently.
 - "May be stale" means the file changed in any way, in the current working tree.
 - Both agents have delivered the digest and written through MCP in session tests,
   but the hook files that `setup` writes, and Codex's `/hooks` step, have not been

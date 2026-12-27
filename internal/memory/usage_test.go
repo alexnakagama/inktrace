@@ -154,6 +154,7 @@ func TestUsageSummary(t *testing.T) {
 	}
 	// Rows of the paths are mixed and unsorted.
 	add(UsageRecallID, 0, 50)
+	add(UsageClosest, 0, 150)
 	add(UsageRecall, 2, 3000)
 	add(UsageDigest, 1, 2000)
 	add(UsageRecall, 0, 0, 100, 0, 200)
@@ -164,6 +165,7 @@ func TestUsageSummary(t *testing.T) {
 	want := "last 90 days, sizes in characters (about 4 per token)\n" +
 		"digest: 11 times, median 600, p90 1000, max 2000 (cap 2000), entries cut in 1\n" +
 		"recall: 5 times, median 200, p90 3000, max 3000 (cap 3000), entries cut in 1, nothing found in 2\n" +
+		"recall, closest matches: 1 times, median 150, p90 150, max 150 (cap 3000), entries cut in 0\n" +
 		"recall by id: 1 times, median 50, p90 50, max 50 (cap 3000), entries cut in 0\n"
 	if err != nil || got != want {
 		t.Errorf("Usage = %q, %v, want %q", got, err, want)

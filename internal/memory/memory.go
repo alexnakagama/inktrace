@@ -40,7 +40,11 @@ const (
 
 const (
 	searchLimit = 50
-	titleChars  = 80
+	// closestShown is how many titles a recall lists when no entry has every
+	// word, under closestHeader.
+	closestShown  = 5
+	closestHeader = "no memory has all of these words; closest matches:\n"
+	titleChars    = 80
 	// projectChars is the most characters a project's name takes in a label.
 	projectChars = 80
 	// sourceChars is the most characters kept of an agent or session name, and
@@ -108,6 +112,7 @@ var ErrNotFound = errors.New("memory not found")
 //
 // Search and Similar return current memories, best matches first: Search those
 // with every word of the query, Similar those sharing any word with content.
+// SearchAny is Search for the entries with any word of the query.
 // Get returns the current memory with the given id.
 // FindSame returns the id of a current memory with this kind and content, or 0.
 // Supersede marks oldID as replaced by newID, and Replace does so while adding
@@ -116,8 +121,8 @@ var ErrNotFound = errors.New("memory not found")
 // SetFiles replaces the files of a current memory of the project, and reports
 // false if it has none with that id, as for a global one.
 //
-// SearchAll and GetAny are Search and Get across every project. They alone set
-// Project on the entries they return.
+// SearchAll, SearchAllAny and GetAny are Search, SearchAny and Get across every
+// project. They alone set Project on the entries they return.
 //
 // Purge erases the entries of every project that were superseded before the
 // given time, or all superseded ones if it is zero, and returns how many. With
@@ -133,8 +138,10 @@ var ErrNotFound = errors.New("memory not found")
 type Store interface {
 	Add(ctx context.Context, m Memory) (int64, error)
 	Search(ctx context.Context, projectID int64, query string, limit int) ([]Memory, error)
+	SearchAny(ctx context.Context, projectID int64, query string, limit int) ([]Memory, error)
 	Get(ctx context.Context, projectID, id int64) (Memory, error)
 	SearchAll(ctx context.Context, query string, limit int) ([]Memory, error)
+	SearchAllAny(ctx context.Context, query string, limit int) ([]Memory, error)
 	GetAny(ctx context.Context, id int64) (Memory, error)
 	Delete(ctx context.Context, projectID, id int64) error
 	Replace(ctx context.Context, m Memory, oldID int64) (int64, error)
@@ -451,8 +458,10 @@ func (s *Service) Import(ctx context.Context, e Export, dryRun bool) (ImportResu
 }
 
 // Recall returns the project's and the global memories matching query as plain text of at most
-// MaxRecallChars characters: full entries first, then titles only. It returns
-// an empty string when nothing matches.
+// MaxRecallChars characters: full entries first, then titles only. If none has
+// every word of query, it lists instead the titles of the closestShown best ones
+// with any of them, under closestHeader. It returns an empty string when nothing
+// matches.
 func (s *Service) Recall(ctx context.Context, projectID int64, query string) (string, error) {
 	if projectID <= 0 {
 		return "", errNoProject
@@ -466,7 +475,18 @@ func (s *Service) Recall(ctx context.Context, projectID int64, query string) (st
 		return "", fmt.Errorf("recall: %w", err)
 	}
 	// The project filter is enforced here, whatever the store returns.
-	found = slices.DeleteFunc(found, func(m Memory) bool { return !visible(m, projectID) })
+	hidden := func(m Memory) bool { return !visible(m, projectID) }
+	found = slices.DeleteFunc(found, hidden)
+	if len(found) == 0 {
+		closest, err := s.store.SearchAny(ctx, projectID, query, closestShown)
+		if err != nil {
+			return "", fmt.Errorf("recall: %w", err)
+		}
+		if text := s.closestText(slices.DeleteFunc(closest, hidden)); text != "" {
+			s.logUsage(ctx, UsageClosest, text, 0)
+			return text, nil
+		}
+	}
 	text, cut := s.recallText(found)
 	s.logUsage(ctx, UsageRecall, text, cut)
 	return text, nil
@@ -484,7 +504,15 @@ func (s *Service) RecallAll(ctx context.Context, query string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("recall: %w", err)
 	}
-	text, _ := s.WithFiles("", "").recallText(found)
+	s = s.WithFiles("", "")
+	if len(found) == 0 {
+		closest, err := s.store.SearchAllAny(ctx, query, closestShown)
+		if err != nil {
+			return "", fmt.Errorf("recall: %w", err)
+		}
+		return s.closestText(closest), nil
+	}
+	text, _ := s.recallText(found)
 	return text, nil
 }
 
@@ -494,6 +522,20 @@ func searchText(query string) (string, error) {
 		return "", errors.New("search text is empty")
 	}
 	return query, nil
+}
+
+// closestText lists found under closestHeader, or returns "" if it is empty.
+// closestShown titles are always within MaxRecallChars.
+func (s *Service) closestText(found []Memory) string {
+	if len(found) == 0 {
+		return ""
+	}
+	var out strings.Builder
+	out.WriteString(closestHeader)
+	for _, m := range found {
+		out.WriteString(titleEntry(m, s.stale(m)))
+	}
+	return out.String()
 }
 
 // recallText writes the entries of found that fit in MaxRecallChars. cut is how

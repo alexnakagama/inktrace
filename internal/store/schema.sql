@@ -49,7 +49,9 @@ CREATE TABLE IF NOT EXISTS usage (
 );
 
 CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5 (
-    content, content = 'memories', content_rowid = 'id'
+    content, content = 'memories', content_rowid = 'id',
+    -- Matches English word forms. Stored in the table definition.
+    tokenize = 'porter unicode61'
 );
 
 CREATE TRIGGER IF NOT EXISTS memories_fts_insert AFTER INSERT ON memories BEGIN

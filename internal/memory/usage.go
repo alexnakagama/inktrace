@@ -11,8 +11,10 @@ import (
 
 // The outputs whose size is logged.
 const (
-	UsageDigest   = "digest"
-	UsageRecall   = "recall"
+	UsageDigest = "digest"
+	UsageRecall = "recall"
+	// UsageClosest is a recall that found no entry with every word.
+	UsageClosest  = "recall, closest matches"
 	UsageRecallID = "recall by id"
 )
 
@@ -54,7 +56,7 @@ func (s *Service) Usage(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("usage: %w", err)
 	}
 	var out strings.Builder
-	for _, path := range []string{UsageDigest, UsageRecall, UsageRecallID} {
+	for _, path := range []string{UsageDigest, UsageRecall, UsageClosest, UsageRecallID} {
 		out.WriteString(usageLine(path, rows))
 	}
 	if out.Len() == 0 {
