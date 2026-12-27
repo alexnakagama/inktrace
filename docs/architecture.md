@@ -165,7 +165,10 @@ you -> CLI (doctor) -> setup (agents, binary) and workspace (database, project)
   one-line titles with ids. With no memories it is only that request. The 12 newest
   preferences and decisions come first, then the newest of everything else.
   Global entries after the 6th go last, so they cannot crowd out the project's
-  own. It is CLI only.
+  own. The entries are chosen with 80-character titles; then all get the longest
+  common title limit, up to a whole memory, that still fits. Longer titles never
+  leave an entry out, and a memory that fits whole is shown without "…". Each
+  named file is read once, whatever limits are tried. It is CLI only.
 - **seed** (`inktrace seed`, CLI only): prints a fixed text, at most 2,000
   characters, that tells an agent to read the project's docs and recent commit
   messages and save 5 to 15 memories with `remember`. It opens no database and

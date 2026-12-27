@@ -1,3 +1,4 @@
+Status: done 2026-12-27
 # Fuller digest titles
 **Goal:** the session-start digest uses its spare characters to show longer titles, within the same 2,000-character cap.   **ADR:** [0003](../../decisions/0003-budgeted-curated-memory.md) (token budget)
 ## Decisions

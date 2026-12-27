@@ -93,6 +93,12 @@ Estimates assume about 4 characters per token.
   session would need, without being asked, and prints that also with no memories.
   The `remember` description says when to save. Before, agents saved nothing
   unless told to; see [architecture](../architecture.md#saving-without-being-asked).
+  **Amended 2026-12-27:** titles use the room left under the cap. The entries are
+  chosen with 80-character titles, as before, and then share the longest title
+  limit that fits, up to a whole memory, so the same entries appear in the same
+  order. `list`, `recall` titles and similar entries keep 80 characters. A digest
+  with few memories can now come close to the cap, about 500 tokens. The gain
+  shrinks as memories are added.
 - `recall` returns the best matches in full until the budget is used, then titles
   only. One call is usually enough; `recall` with an id fetches a full entry.
 - Output is plain text with short ids. Session, commit and file details appear
@@ -253,6 +259,10 @@ memories, so that agents saving nothing does not look like inktrace never runnin
 - Whether a 2,000-character digest is the right size. Digest and recall sizes are
   logged since 2026-12-27 (see [architecture](../architecture.md#data-flow)):
   run `inktrace usage` after two weeks of real use and compare with the caps.
+  Since titles fill the spare room, digest sizes no longer help judge this; how
+  many digests had entries cut still does.
+- Whether longer digest titles help agents. It is not measured, and fewer recalls
+  by id could mean better titles or less interest.
 
 Verified since (2026-12-26, `claude -p` and `codex exec`; see
 [architecture](../architecture.md#agents)): an MCP server started by Codex can

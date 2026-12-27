@@ -774,6 +774,124 @@ func TestDigestBudget(t *testing.T) {
 	}
 }
 
+// digestTitles returns the entry lines of a digest and the titles in them.
+func digestTitles(t *testing.T, found []Memory) (lines, titles []string) {
+	t.Helper()
+	got, err := NewService(&fakeStore{found: found}).Digest(context.Background(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := utf8.RuneCountInString(got); n > MaxDigestChars {
+		t.Fatalf("%d characters, limit %d", n, MaxDigestChars)
+	}
+	body, ok := strings.CutPrefix(got, digestHeader)
+	if !ok {
+		t.Fatalf("no header: %q", got)
+	}
+	lines = strings.Split(strings.TrimSuffix(body, "\n"), "\n")
+	for _, line := range lines {
+		_, title, _ := strings.Cut(line, "] ")
+		titles = append(titles, title)
+	}
+	return lines, titles
+}
+
+func TestDigestTitleLength(t *testing.T) {
+	entry := func(id int, content string) Memory {
+		return Memory{ID: int64(id), ProjectID: 1, Kind: KindFact, Content: content}
+	}
+	long := strings.Repeat("é", MaxContentChars)
+
+	t.Run("one long entry is whole", func(t *testing.T) {
+		_, titles := digestTitles(t, []Memory{entry(1, "a\n\n"+strings.Repeat("é", 596)+"\tb")})
+		if want := "a " + strings.Repeat("é", 596) + " b"; len(titles) != 1 || titles[0] != want {
+			t.Errorf("titles = %q", titles)
+		}
+	})
+
+	t.Run("long entries share the room", func(t *testing.T) {
+		var found []Memory
+		for i := range 12 {
+			found = append(found, entry(12-i, long))
+		}
+		lines, titles := digestTitles(t, found)
+		if len(titles) != 12 {
+			t.Fatalf("%d entries", len(titles))
+		}
+		n := utf8.RuneCountInString(titles[0])
+		for _, title := range titles {
+			if utf8.RuneCountInString(title) != n || !strings.HasSuffix(title, "…") {
+				t.Fatalf("unequal or whole titles: %q", titles)
+			}
+		}
+		used := utf8.RuneCountInString(digestHeader + strings.Join(lines, "\n") + "\n")
+		if n <= titleChars || used <= MaxDigestChars-12 {
+			t.Errorf("titles of %d, %d characters used", n, used)
+		}
+	})
+
+	t.Run("short entry leaves its room", func(t *testing.T) {
+		found := []Memory{entry(3, "short"), entry(2, long), entry(1, long)}
+		_, titles := digestTitles(t, found)
+		if len(titles) != 3 || titles[0] != "short" || titles[1] != long || titles[2] != long {
+			t.Errorf("titles = %q", titles)
+		}
+		for i := range 4 {
+			found = append(found, entry(10+i, long))
+		}
+		_, shared := digestTitles(t, found)
+		_, without := digestTitles(t, found[1:])
+		if len(shared) != 7 || utf8.RuneCountInString(shared[1]) >= utf8.RuneCountInString(without[0]) ||
+			utf8.RuneCountInString(shared[1]) <= (MaxDigestChars-utf8.RuneCountInString(digestHeader))/7-len("#13 [fact] \n") {
+			t.Errorf("titles = %q", shared)
+		}
+	})
+
+	t.Run("same entries as with short titles", func(t *testing.T) {
+		var found []Memory
+		want := digestHeader
+		for i := range 100 {
+			found = append(found, entry(100-i, long))
+		}
+		for _, m := range found {
+			next := titleEntry(m, false)
+			if utf8.RuneCountInString(want+next) > MaxDigestChars {
+				break
+			}
+			want += next
+		}
+		lines, _ := digestTitles(t, found)
+		wantLines := strings.Split(strings.TrimSuffix(strings.TrimPrefix(want, digestHeader), "\n"), "\n")
+		if len(lines) != len(wantLines) {
+			t.Fatalf("%d entries, want %d", len(lines), len(wantLines))
+		}
+		for i, line := range lines {
+			id, _, _ := strings.Cut(line, " ")
+			if !strings.HasPrefix(wantLines[i], id+" ") {
+				t.Errorf("line %d is %s, want %q", i, id, wantLines[i])
+			}
+		}
+	})
+}
+
+func TestDigestCountsLabels(t *testing.T) {
+	root, m := staleEntry(t, strings.Repeat("é", MaxContentChars))
+	found := []Memory{m, globalEntry(3, "preference", strings.Repeat("é", MaxContentChars))}
+	for i := range 6 {
+		found = append(found, Memory{ID: int64(10 + i), ProjectID: 1, Kind: KindFact, Content: strings.Repeat("é", 600)})
+	}
+	got, err := NewService(&fakeStore{found: found}).WithFiles(root, root).Digest(context.Background(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := utf8.RuneCountInString(got); n > MaxDigestChars || n <= MaxDigestChars-len(found) {
+		t.Errorf("%d characters, limit %d", n, MaxDigestChars)
+	}
+	if !strings.Contains(got, ", may be stale] é") || !strings.Contains(got, ", global] é") {
+		t.Errorf("labels missing:\n%s", got)
+	}
+}
+
 func TestDigestEmptyAndErrors(t *testing.T) {
 	ctx := context.Background()
 	if got, err := NewService(&fakeStore{}).Digest(ctx, 1); got != digestIntro+"\n" || err != nil {

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 	"unicode"
@@ -722,7 +723,9 @@ func (s *Service) fileLine(m Memory) (string, bool) {
 // Digest returns a header and one title per line, at most MaxDigestChars
 // characters in all: first the newest preferences and decisions, then the newest
 // of the other entries, and last the global entries after the first
-// digestGlobal. Project id 0 gives the global entries only. With no entries to
+// digestGlobal. The entries are chosen with titles of titleChars, and then all
+// get the longest common title limit that still fits, so longer titles never
+// leave an entry out. Project id 0 gives the global entries only. With no entries to
 // show it returns digestIntro alone, which asks the agent to save memories.
 func (s *Service) Digest(ctx context.Context, projectID int64) (string, error) {
 	if projectID < 0 {
@@ -762,25 +765,39 @@ func (s *Service) Digest(ctx context.Context, projectID int64) (string, error) {
 		ordered = append(ordered, m)
 	}
 
-	var out strings.Builder
 	used := utf8.RuneCountInString(digestHeader)
 	shown := slices.Concat(ordered, last)
-	cut := len(shown)
+	// The stale marks are kept, so that each file is read only once.
+	var marks []bool
 	for _, m := range shown {
-		entry := titleEntry(m, s.stale(m))
-		n := utf8.RuneCountInString(entry)
+		stale := s.stale(m)
+		n := utf8.RuneCountInString(titleEntry(m, stale))
 		if used+n > MaxDigestChars {
 			break
 		}
 		used += n
-		out.WriteString(entry)
-		cut--
+		marks = append(marks, stale)
 	}
-	if out.Len() == 0 {
+	cut := len(shown) - len(marks)
+	shown = shown[:len(marks)]
+	if len(shown) == 0 {
 		s.logUsage(ctx, UsageDigest, "", 0)
 		return digestIntro + "\n", nil
 	}
-	text := digestHeader + out.String()
+	render := func(chars int) string {
+		var out strings.Builder
+		out.WriteString(digestHeader)
+		for i, m := range shown {
+			out.WriteString(titleEntryMax(m, marks[i], chars))
+		}
+		return out.String()
+	}
+	// A higher limit never makes the digest shorter, and titleChars fits, so
+	// this finds the last limit before the first one that does not.
+	over := sort.Search(MaxContentChars-titleChars, func(i int) bool {
+		return utf8.RuneCountInString(render(titleChars+1+i)) > MaxDigestChars
+	})
+	text := render(titleChars + over)
 	s.logUsage(ctx, UsageDigest, text, cut)
 	return text, nil
 }
@@ -828,9 +845,14 @@ func fullEntry(m Memory, stale bool) string {
 }
 
 func titleEntry(m Memory, stale bool) string {
+	return titleEntryMax(m, stale, titleChars)
+}
+
+// titleEntryMax is titleEntry with a title of at most chars characters.
+func titleEntryMax(m Memory, stale bool, chars int) string {
 	title := strings.Join(strings.Fields(m.Content), " ")
-	if r := []rune(title); len(r) > titleChars {
-		title = string(r[:titleChars-1]) + "…"
+	if r := []rune(title); len(r) > chars {
+		title = string(r[:chars-1]) + "…"
 	}
 	return fmt.Sprintf("#%d [%s] %s\n", m.ID, label(m, stale), title)
 }
