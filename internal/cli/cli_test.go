@@ -286,6 +286,27 @@ func TestPrune(t *testing.T) {
 	}
 }
 
+func TestUsage(t *testing.T) {
+	isolate(t)
+	dir, broken := t.TempDir(), t.TempDir()
+	// Project detection fails here, and usage must not need it.
+	if err := os.WriteFile(filepath.Join(broken, ".git"), []byte("gitdir: missing\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, errOut := runIn(t, broken, "usage"); code != exitOK || out != "" || errOut != "no usage recorded\n" {
+		t.Errorf("empty: %d %q %q", code, out, errOut)
+	}
+	for _, args := range [][]string{{"remember", "tests need docker"}, {"digest"}} {
+		if code, _, errOut := runIn(t, dir, args...); code != exitOK {
+			t.Fatalf("%q: %d %q", args, code, errOut)
+		}
+	}
+	code, out, errOut := runIn(t, broken, "usage")
+	if code != exitOK || errOut != "" || !strings.Contains(out, "\ndigest: 1 times,") {
+		t.Errorf("usage: %d %q %q", code, out, errOut)
+	}
+}
+
 func TestProjectLink(t *testing.T) {
 	root := isolate(t)
 	before, after := filepath.Join(root, "before"), filepath.Join(root, "after")
@@ -354,6 +375,8 @@ func TestErrors(t *testing.T) {
 		{[]string{"mcp", "here"}, exitUsage},
 		{[]string{"mcp", "--kind", "fact"}, exitUsage},
 		{[]string{"digest", "here"}, exitUsage},
+		{[]string{"usage", "here"}, exitUsage},
+		{[]string{"usage", "--dry-run"}, exitUsage},
 		{[]string{"digest", "--kind", "fact"}, exitUsage},
 		{[]string{"forget"}, exitUsage},
 		{[]string{"forget", "1", "2"}, exitUsage},

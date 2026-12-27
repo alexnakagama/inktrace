@@ -38,6 +38,16 @@ CREATE TABLE IF NOT EXISTS memories (
 
 CREATE INDEX IF NOT EXISTS memories_project ON memories (project_id);
 
+-- The size of each digest and agent recall. No text, project or agent.
+CREATE TABLE IF NOT EXISTS usage (
+    id    INTEGER PRIMARY KEY,
+    -- Unix seconds.
+    at    INTEGER NOT NULL,
+    path  TEXT NOT NULL,
+    chars INTEGER NOT NULL,
+    cut   INTEGER NOT NULL
+);
+
 CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5 (
     content, content = 'memories', content_rowid = 'id'
 );

@@ -83,6 +83,7 @@ func addTool[In any](s *sdk.Server, dir, name, description string, call func(con
 			}
 			defer ws.Close()
 			ws.SetSource(source(req))
+			ws.LogUsage()
 			text, err := call(ctx, ws, in)
 			if err != nil {
 				return nil, nil, err

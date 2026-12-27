@@ -259,3 +259,31 @@ func TestProvenance(t *testing.T) {
 		}
 	}
 }
+
+func TestUsageLog(t *testing.T) {
+	isolate(t)
+	ctx := context.Background()
+	dir := t.TempDir()
+	w := open(t, dir)
+	if _, err := w.Remember(ctx, "", "token lives in vault", false, 0, nil); err != nil {
+		t.Fatalf("remember: %v", err)
+	}
+	if _, err := w.Recall(ctx, "token"); err != nil {
+		t.Fatalf("recall: %v", err)
+	}
+	if got, err := Usage(ctx); err != nil || got != "" {
+		t.Fatalf("usage after a plain recall: %q, %v", got, err)
+	}
+
+	if _, err := Digest(ctx, dir); err != nil {
+		t.Fatalf("digest: %v", err)
+	}
+	w.LogUsage()
+	if _, err := w.Recall(ctx, "token"); err != nil {
+		t.Fatalf("recall: %v", err)
+	}
+	got, err := Usage(ctx)
+	if err != nil || !strings.Contains(got, "\ndigest: 1 times,") || !strings.Contains(got, "\nrecall: 1 times,") {
+		t.Errorf("usage: %q, %v", got, err)
+	}
+}

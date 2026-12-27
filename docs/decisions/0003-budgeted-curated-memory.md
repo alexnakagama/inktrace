@@ -187,8 +187,9 @@ belongs in the first usable release, not later.
 
 ## Unverified
 
-- Whether a 2,000-character digest is the right size. Log digest and recall sizes,
-  then compare after two weeks of real use.
+- Whether a 2,000-character digest is the right size. Digest and recall sizes are
+  logged since 2026-12-27 (see [architecture](../architecture.md#data-flow)):
+  run `inktrace usage` after two weeks of real use and compare with the caps.
 
 Verified since (2026-12-26, `claude -p` and `codex exec`; see
 [architecture](../architecture.md#agents)): an MCP server started by Codex can

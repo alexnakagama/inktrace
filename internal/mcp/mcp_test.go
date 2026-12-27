@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/alexnakagama/inktrace/internal/memory"
+	"github.com/alexnakagama/inktrace/internal/workspace"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -202,5 +203,24 @@ func TestToolDefinitionsFitTheBudget(t *testing.T) {
 	}
 	if n := utf8.RuneCount(definitions); n > memory.MaxToolChars {
 		t.Errorf("tool definitions are %d characters; the limit is %d", n, memory.MaxToolChars)
+	}
+}
+
+func TestRecallIsLogged(t *testing.T) {
+	isolate(t)
+	s := connect(t, t.TempDir())
+	want(t, s, "remember", map[string]any{"text": "releases are cut on Fridays"}, "saved #1")
+	want(t, s, "recall", map[string]any{"query": "Fridays"}, "#1 [fact] releases are cut on Fridays\n")
+	want(t, s, "recall", map[string]any{"query": "vault"}, "no memories found")
+	want(t, s, "recall", map[string]any{"id": 1}, "#1 [fact] releases are cut on Fridays\n    saved by: test\n")
+
+	got, err := workspace.Usage(context.Background())
+	if err != nil {
+		t.Fatalf("usage: %v", err)
+	}
+	for _, line := range []string{"\nrecall: 2 times,", "nothing found in 1\n", "\nrecall by id: 1 times,"} {
+		if !strings.Contains(got, line) {
+			t.Errorf("usage: %q, want %q in it", got, line)
+		}
 	}
 }

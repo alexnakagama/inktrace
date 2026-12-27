@@ -118,6 +118,9 @@ var ErrNotFound = errors.New("memory not found")
 // Purge erases the entries of every project that were superseded before the
 // given time, or all superseded ones if it is zero, and returns how many. With
 // dryRun it only counts them.
+//
+// AddUsage saves u and deletes the usage rows older than before, giving up when
+// ctx ends. UsageSince returns the rows from since on, oldest first.
 type Store interface {
 	Add(ctx context.Context, m Memory) (int64, error)
 	Search(ctx context.Context, projectID int64, query string, limit int) ([]Memory, error)
@@ -132,6 +135,8 @@ type Store interface {
 	Recent(ctx context.Context, projectID int64, kinds []string, limit int) ([]Memory, error)
 	Similar(ctx context.Context, projectID int64, content string, limit int) ([]Memory, error)
 	Purge(ctx context.Context, before time.Time, dryRun bool) (int, error)
+	AddUsage(ctx context.Context, u Usage, before time.Time) error
+	UsageSince(ctx context.Context, since time.Time) ([]Usage, error)
 }
 
 // Service applies the memory rules on top of a Store.
@@ -140,6 +145,7 @@ type Service struct {
 	// root is the project's folder, "" if it has none, and dir the one that
 	// relative file paths start at.
 	root, dir string
+	logged    bool
 }
 
 // NewService returns a Service that saves to store.
@@ -153,6 +159,14 @@ func NewService(store Store) *Service {
 func (s *Service) WithFiles(root, dir string) *Service {
 	c := *s
 	c.root, c.dir = root, dir
+	return &c
+}
+
+// WithUsageLog returns a copy of the Service that records the size of each
+// digest and recall of one project; see Usage.
+func (s *Service) WithUsageLog() *Service {
+	c := *s
+	c.logged = true
 	return &c
 }
 
@@ -417,7 +431,9 @@ func (s *Service) Recall(ctx context.Context, projectID int64, query string) (st
 	}
 	// The project filter is enforced here, whatever the store returns.
 	found = slices.DeleteFunc(found, func(m Memory) bool { return !visible(m, projectID) })
-	return s.recallText(found), nil
+	text, cut := s.recallText(found)
+	s.logUsage(ctx, UsageRecall, text, cut)
+	return text, nil
 }
 
 // RecallAll is Recall across every project, naming the project of each entry.
@@ -432,7 +448,8 @@ func (s *Service) RecallAll(ctx context.Context, query string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("recall: %w", err)
 	}
-	return s.WithFiles("", "").recallText(found), nil
+	text, _ := s.WithFiles("", "").recallText(found)
+	return text, nil
 }
 
 func searchText(query string) (string, error) {
@@ -443,10 +460,12 @@ func searchText(query string) (string, error) {
 	return query, nil
 }
 
-// recallText writes the entries of found that fit in MaxRecallChars.
-func (s *Service) recallText(found []Memory) string {
+// recallText writes the entries of found that fit in MaxRecallChars. cut is how
+// many of them are not there in full.
+func (s *Service) recallText(found []Memory) (text string, cut int) {
 	var out strings.Builder
 	used, full := 0, true
+	cut = len(found)
 	for _, m := range found {
 		var entry string
 		stale := s.stale(m)
@@ -463,8 +482,11 @@ func (s *Service) recallText(found []Memory) string {
 		}
 		used += n
 		out.WriteString(entry)
+		if full {
+			cut--
+		}
 	}
-	return out.String()
+	return out.String(), cut
 }
 
 // RecallID returns one current memory of the project, or a global one, in full,
@@ -484,7 +506,9 @@ func (s *Service) RecallID(ctx context.Context, projectID, id int64) (string, er
 	if err != nil {
 		return "", fmt.Errorf("recall #%d: %w", id, err)
 	}
-	return s.entryText(m), nil
+	text := s.entryText(m)
+	s.logUsage(ctx, UsageRecallID, text, 0)
+	return text, nil
 }
 
 // RecallAllID is RecallID across every project, naming the project of the entry
@@ -608,7 +632,9 @@ func (s *Service) Digest(ctx context.Context, projectID int64) (string, error) {
 
 	var out strings.Builder
 	used := utf8.RuneCountInString(digestHeader)
-	for _, m := range slices.Concat(ordered, last) {
+	shown := slices.Concat(ordered, last)
+	cut := len(shown)
+	for _, m := range shown {
 		entry := titleEntry(m, s.stale(m))
 		n := utf8.RuneCountInString(entry)
 		if used+n > MaxDigestChars {
@@ -616,11 +642,14 @@ func (s *Service) Digest(ctx context.Context, projectID int64) (string, error) {
 		}
 		used += n
 		out.WriteString(entry)
+		cut--
 	}
 	if out.Len() == 0 {
 		return "", nil
 	}
-	return digestHeader + out.String(), nil
+	text := digestHeader + out.String()
+	s.logUsage(ctx, UsageDigest, text, cut)
+	return text, nil
 }
 
 // fullEntry indents continuation lines so that saved text cannot pass itself

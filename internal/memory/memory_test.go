@@ -32,6 +32,26 @@ type fakeStore struct {
 	purged   []purge
 	purgeN   int
 	purgeErr error
+
+	usage       []Usage
+	usageBefore time.Time
+	usageWait   time.Duration // time left to AddUsage's deadline
+	usageSince  time.Time
+	usageErr    error
+}
+
+func (f *fakeStore) AddUsage(ctx context.Context, u Usage, before time.Time) error {
+	f.usage = append(f.usage, u)
+	f.usageBefore = before
+	if deadline, ok := ctx.Deadline(); ok {
+		f.usageWait = time.Until(deadline)
+	}
+	return f.usageErr
+}
+
+func (f *fakeStore) UsageSince(_ context.Context, since time.Time) ([]Usage, error) {
+	f.usageSince = since
+	return f.usage, f.usageErr
 }
 
 type fileUpdate struct {

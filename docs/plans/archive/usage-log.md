@@ -1,3 +1,4 @@
+Status: done 2026-12-27
 # Usage size log
 **Goal:** record how large each digest and agent recall was, and summarize it with `inktrace usage`, so the caps can be judged after two weeks of real use.
 **ADR:** [0003](../../decisions/0003-budgeted-curated-memory.md) ("Unverified": log digest and recall sizes)

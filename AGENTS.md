@@ -13,6 +13,8 @@ shows up in every project, and `forget` erases it for all of them.
 `inktrace recall --all-projects "words"` searches every project and names each
 result's project; it is CLI only and shows no "may be stale" marks.
 `inktrace digest` prints the session-start digest for a hook.
+The size of each digest and MCP recall is logged, without any text;
+`inktrace usage` summarizes the last 90 days across all projects.
 Superseded entries are erased 180 days later, on a save; `inktrace prune` erases
 all of them at once, in every project (`--dry-run` only counts them).
 After moving a repository without a remote, run

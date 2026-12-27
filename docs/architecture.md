@@ -5,7 +5,8 @@
 The CLI and the MCP server can save, search, replace and erase the memories of the
 current project and the global ones, and marks a memory whose files changed. The
 CLI also searches every project on request, prints the session-start digest,
-prunes superseded entries and relinks a moved folder to its memories.
+prunes superseded entries and relinks a moved folder to its memories. It also
+logs the size of each digest and agent recall, and the CLI summarizes them.
 Budgets and isolation rules are in
 [decision 0003](decisions/0003-budgeted-curated-memory.md).
 
@@ -18,17 +19,17 @@ agents --------> MCP --/       \--> project (which project is this?)
 | Package | Responsibility |
 | --- | --- |
 | `cmd/inktrace` | Entry point; calls `cli` |
-| `internal/cli` | Parses `remember`, `recall`, `forget`, `digest`, `prune` and `project link`; starts the server for `mcp` |
+| `internal/cli` | Parses `remember`, `recall`, `forget`, `digest`, `prune`, `usage` and `project link`; starts the server for `mcp` |
 | `internal/mcp` | `remember`, `recall` and `forget` as MCP tools over stdio, answering in plain text |
 | `internal/workspace` | Picks the database file and binds it to the project of one directory |
-| `internal/memory` | Core rules: kinds, size limits, recall budget, duplicates and similar entries, scopes and project filter, file hashes and the stale mark |
+| `internal/memory` | Core rules: kinds, size limits, recall budget, duplicates and similar entries, scopes and project filter, file hashes and the stale mark, usage log and its summary |
 | `internal/project` | Finds the aliases of the directory: path, git common directory, `origin` URL without credentials; the path is also the root for a memory's files |
 | `internal/store` | SQLite schema, full-text search, resolves aliases to a permanent project id, 100 MB cap |
 
 ### Data flow
 
-- **every command or tool call except `digest`, `prune`, `project link` and
-  `recall --all-projects`:**
+- **every command or tool call except `digest`, `prune`, `usage`,
+  `project link` and `recall --all-projects`:**
   `project` collects the aliases and `store` resolves them to one project id, creating the project on first use. Aliases of different
   projects, or a changed `origin`, make it fail. The directory is the current one
   for the CLI, and the server's starting folder for MCP, which opens and closes
@@ -117,6 +118,20 @@ agents --------> MCP --/       \--> project (which project is this?)
   preferences and decisions come first, then the newest of everything else.
   Global entries after the 6th go last, so they cannot crowd out the project's
   own. It is CLI only.
+- **usage log:** `memory` records the time, path (`digest`, `recall` or
+  `recall by id`), length in characters and `cut` of each `inktrace digest` and
+  MCP `recall`. `cut` is how many entries the cap left out of a digest, or left
+  out or cut to a title in a recall. No query, text, id, project, agent or
+  session is stored, so `forget` has nothing to erase there. CLI recalls are not
+  logged; a digest run by hand is, like the hook's. A search that finds nothing
+  counts as 0 characters; an empty digest and a failed recall are not logged.
+  A logging error is dropped, and logging gives up after 500 ms. Each insert
+  deletes the rows older than 90 days in the same transaction.
+- **usage** (`inktrace usage`, CLI only): for each path, over the last 90 days
+  and all projects: how many times, the median, p90 and largest non-empty output
+  beside its cap, how many outputs had an entry cut, and for searches how many
+  found nothing. It works outside a project. `cut` can be too low, since a search
+  returns at most 50 results and the digest picks from at most 200 entries.
 - **forget:** `store` deletes the one memory with that id, of the project or
   global, superseded or not, and
   overwrites its text in the database and search index, then truncates the WAL.

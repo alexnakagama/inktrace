@@ -28,6 +28,7 @@ Usage:
   inktrace mcp    serve these three to agents, over stdin and stdout
   inktrace digest    print a short list of memories, for a session-start hook
   inktrace prune [--dry-run]    erase the superseded entries of all projects
+  inktrace usage    summarize the sizes of recent digests and agent recalls
   inktrace project link [--merge] OLD_PATH
       give this moved folder the memories saved at its old path
 
@@ -88,7 +89,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		}
 		args = args[1:]
 		flags.BoolVar(&merge, "merge", false, "")
-	case "forget", "mcp", "digest":
+	case "forget", "mcp", "digest", "usage":
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, usage)
 		return exitOK
@@ -105,7 +106,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 	switch {
-	case command == "mcp" || command == "digest" || command == "prune":
+	case command == "mcp" || command == "digest" || command == "prune" || command == "usage":
 		if flags.NArg() != 0 {
 			fmt.Fprintf(stderr, "inktrace: %s takes no arguments\n\n%s", command, usage)
 			return exitUsage
@@ -140,6 +141,8 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	case command == "prune":
 		// Pruning covers every project, so it does not look for the current one.
 		err = prune(ctx, dryRun, stdout)
+	case command == "usage":
+		err = usageReport(ctx, stdout, stderr)
 	case command == "project":
 		err = link(ctx, flags.Arg(0), merge, stdout)
 	case command == "recall" && allProjects:
@@ -173,6 +176,21 @@ func prune(ctx context.Context, dryRun bool, stdout io.Writer) error {
 		done = "would prune"
 	}
 	_, err = fmt.Fprintf(stdout, "%s %d superseded entries\n", done, n)
+	return err
+}
+
+// usageReport covers every project, so like prune it does not look for the
+// current one.
+func usageReport(ctx context.Context, stdout, stderr io.Writer) error {
+	report, err := workspace.Usage(ctx)
+	if err != nil {
+		return err
+	}
+	if report == "" {
+		fmt.Fprintln(stderr, "no usage recorded")
+		return nil
+	}
+	_, err = io.WriteString(stdout, report)
 	return err
 }
 

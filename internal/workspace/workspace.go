@@ -53,7 +53,18 @@ func Digest(ctx context.Context, dir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return newService(db, aliases, dir).Digest(ctx, id)
+	return newService(db, aliases, dir).WithUsageLog().Digest(ctx, id)
+}
+
+// Usage summarizes the logged digest and recall sizes; see
+// memory.Service.Usage. Like Prune, it needs no project.
+func Usage(ctx context.Context) (string, error) {
+	db, err := openStore(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer db.Close()
+	return memory.NewService(db).Usage(ctx)
 }
 
 // Prune erases the superseded entries of every project, or only counts them on
@@ -137,6 +148,11 @@ func openStore(ctx context.Context) (*store.DB, error) {
 // Either may be empty.
 func (w *Workspace) SetSource(agent, session string) {
 	w.agent, w.session = agent, session
+}
+
+// LogUsage records the size of this Workspace's later recalls; see Usage.
+func (w *Workspace) LogUsage() {
+	w.service = w.service.WithUsageLog()
 }
 
 // Remember saves a memory of the project, or a global one; see
