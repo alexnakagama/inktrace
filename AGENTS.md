@@ -15,6 +15,8 @@ result's project; it is CLI only and shows no "may be stale" marks.
 `inktrace list [--kind KIND]` prints every current memory of the project and the
 global ones as one-line titles, newest first, with no cap; it is CLI only.
 With `--stale` it prints only those marked "may be stale", each with its files.
+`inktrace confirm ID` clears that mark on a memory that is still right, by
+recording the current content of its files; it is CLI only.
 `inktrace digest` prints the session-start digest for a hook.
 `inktrace seed` only prints instructions for an agent to fill the project's
 memory from its docs and git history; the agent spends the tokens to read them.

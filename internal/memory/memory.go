@@ -188,7 +188,10 @@ func (s *Service) WithUsageLog() *Service {
 	return &c
 }
 
-var errNoProject = errors.New("no project given")
+var (
+	errNoProject = errors.New("no project given")
+	errNoRoot    = errors.New("this project has no folder for files to be in")
+)
 
 // Saved is the result of Remember.
 type Saved struct {
@@ -358,7 +361,7 @@ func (s *Service) hash(scope string, files []File) ([]File, error) {
 		return nil, errors.New("a global memory cannot have files")
 	}
 	if s.root == "" {
-		return nil, errors.New("this project has no folder for files to be in")
+		return nil, errNoRoot
 	}
 	paths := make([]string, len(files))
 	for i, f := range files {
@@ -440,6 +443,52 @@ func (s *Service) Forget(ctx context.Context, projectID, id int64) error {
 		return fmt.Errorf("forget #%d: %w", id, err)
 	}
 	return nil
+}
+
+// Confirm records the current content of the files of one current memory of the
+// project, so that it is no longer marked stale. The stored paths start at the
+// project root. If any file cannot be hashed, nothing changes.
+func (s *Service) Confirm(ctx context.Context, projectID, id int64) error {
+	if projectID <= 0 {
+		return errNoProject
+	}
+	if id <= 0 {
+		return fmt.Errorf("confirm: invalid id %d", id)
+	}
+	if err := s.confirm(ctx, projectID, id); err != nil {
+		return fmt.Errorf("confirm #%d: %w", id, err)
+	}
+	return nil
+}
+
+func (s *Service) confirm(ctx context.Context, projectID, id int64) error {
+	m, err := s.store.Get(ctx, projectID, id)
+	if err != nil {
+		return err
+	}
+	// The project filter is enforced here, whatever the store returns.
+	if !visible(m, projectID) {
+		return ErrNotFound
+	}
+	if len(m.Files) == 0 {
+		return errors.New("it names no files, so it is never marked")
+	}
+	if s.root == "" {
+		return errNoRoot
+	}
+	paths := make([]string, len(m.Files))
+	for i, f := range m.Files {
+		paths[i] = f.Path
+	}
+	files, err := hashFiles(s.root, s.root, paths)
+	if err != nil {
+		return err
+	}
+	set, err := s.store.SetFiles(ctx, projectID, id, files)
+	if err == nil && !set {
+		err = ErrNotFound
+	}
+	return err
 }
 
 // Prune erases every superseded entry of any age, in all projects, and returns

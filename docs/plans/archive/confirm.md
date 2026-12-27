@@ -1,3 +1,5 @@
+Status: done 2026-12-27
+
 # Confirm a memory
 **Goal:** `inktrace confirm ID` clears "may be stale" on a memory that is still right, without retyping its text, kind and files.   **ADR:** [0003](../../decisions/0003-budgeted-curated-memory.md) (keeping memories useful)
 ## Decisions

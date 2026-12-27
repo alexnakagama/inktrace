@@ -158,6 +158,12 @@ stale from the start (tested), and needs git. Limits of the hash:
 each with its files, so a person can find and fix outdated ones. It only
 reports: nothing is superseded or erased on its own.
 
+**Amended 2026-12-27:** `inktrace confirm ID` clears the mark of a memory that is
+still right: it hashes the stored files again and changes nothing else. It is CLI
+only, so MCP keeps three tools, and an agent clears the mark by saving again. It
+fails if a file is gone, since the memory then likely needs other files. Nothing
+records when or by whom a memory was confirmed.
+
 ### Disk budget
 
 - Default cap 100 MB, enforced with SQLite's `max_page_count`. That is roughly

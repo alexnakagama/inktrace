@@ -190,6 +190,65 @@ func TestForget(t *testing.T) {
 	}
 }
 
+func TestConfirm(t *testing.T) {
+	ctx := context.Background()
+	root, stale := staleEntry(t, "port is 80")
+	sub := filepath.Join(root, "sub")
+	// The same name in the current folder must not be the one hashed.
+	writeFile(t, filepath.Join(sub, "a.go"), "other")
+	current, err := hashFiles(root, root, []string{"a.go", "b.go"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	unmarked := Memory{ID: 3, ProjectID: 1, Files: current}
+	theirs := Memory{ID: 4, ProjectID: 2, Files: stale.Files}
+	gone := Memory{ID: 5, ProjectID: 1, Files: []File{stale.Files[0], {Path: "gone.go", Hash: "x"}}}
+	found := []Memory{stale, unmarked, theirs, gone, globalEntry(6, "preference", "small diffs")}
+
+	for _, m := range []Memory{stale, unmarked} {
+		store := &fakeStore{found: found}
+		if err := NewService(store).WithFiles(root, sub).Confirm(ctx, 1, m.ID); err != nil {
+			t.Fatalf("#%d: %v", m.ID, err)
+		}
+		if u := store.setFiles; len(u) != 1 || u[0].project != 1 || u[0].id != m.ID || !slices.Equal(u[0].files, current) {
+			t.Errorf("#%d: set files = %+v, want %+v", m.ID, u, current)
+		}
+	}
+
+	tests := []struct {
+		name        string
+		project, id int64
+		root, want  string
+	}{
+		{"deleted file", 1, 5, root, `confirm #5: file "gone.go": `},
+		{"global", 1, 6, root, "confirm #6: it names no files, so it is never marked"},
+		{"another project", 1, 4, root, "confirm #4: " + ErrNotFound.Error()},
+		{"missing", 1, 9, root, "confirm #9: " + ErrNotFound.Error()},
+		{"no root", 1, 2, "", "confirm #2: " + errNoRoot.Error()},
+		{"zero id", 1, 0, root, "confirm: invalid id 0"},
+		{"negative id", 1, -7, root, "confirm: invalid id -7"},
+		{"no project", 0, 2, root, errNoProject.Error()},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			store := &fakeStore{found: found}
+			err := NewService(store).WithFiles(tt.root, tt.root).Confirm(ctx, tt.project, tt.id)
+			if err == nil || !strings.HasPrefix(err.Error(), tt.want) {
+				t.Errorf("error = %v, want %q", err, tt.want)
+			}
+			if len(store.setFiles) != 0 {
+				t.Errorf("set files = %+v", store.setFiles)
+			}
+		})
+	}
+
+	// The entry stopped being current between the read and the write.
+	store := &fakeStore{found: found, globalSame: true}
+	if err := NewService(store).WithFiles(root, root).Confirm(ctx, 1, 2); !errors.Is(err, ErrNotFound) {
+		t.Errorf("nothing set: %v, want ErrNotFound", err)
+	}
+}
+
 func TestRemember(t *testing.T) {
 	tests := []struct {
 		name string

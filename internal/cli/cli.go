@@ -30,8 +30,9 @@ Usage:
   inktrace list [--kind KIND] [--stale]
       list every memory of this project, newest first; --stale keeps only those
       whose files changed
+  inktrace confirm ID    say a memory is still right after its files changed
   inktrace forget ID
-  inktrace mcp    serve these three to agents, over stdin and stdout
+  inktrace mcp    serve remember, recall and forget to agents, over stdin and stdout
   inktrace digest    print a short list of memories, for a session-start hook
   inktrace seed    print instructions for an agent to fill this project's memory
   inktrace export FILE    write the memories of all projects to a new JSON file
@@ -121,7 +122,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		}
 		args = args[1:]
 		flags.BoolVar(&merge, "merge", false, "")
-	case "forget", "export", "mcp", "digest", "seed", "usage", "setup", "doctor", "version", "--version":
+	case "confirm", "forget", "export", "mcp", "digest", "seed", "usage", "setup", "doctor", "version", "--version":
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, usage)
 		return exitOK
@@ -159,9 +160,9 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "inktrace: %s takes one file, after any flags\n\n%s", command, usage)
 			return exitUsage
 		}
-	case command == "forget":
+	case command == "confirm" || command == "forget":
 		if flags.NArg() != 1 {
-			fmt.Fprintf(stderr, "inktrace: forget takes one id\n\n%s", usage)
+			fmt.Fprintf(stderr, "inktrace: %s takes one id\n\n%s", command, usage)
 			return exitUsage
 		}
 		var err error
@@ -471,6 +472,13 @@ func run(ctx context.Context, command, kind, text string, global bool, supersede
 			return err
 		}
 		_, err = fmt.Fprintln(stdout, saved.Report(supersedes, "run the same command with --supersedes ID"))
+		return err
+	}
+	if command == "confirm" {
+		if err := ws.Confirm(ctx, id); err != nil {
+			return err
+		}
+		_, err = fmt.Fprintf(stdout, "confirmed #%d\n", id)
 		return err
 	}
 	if command == "forget" {

@@ -26,7 +26,7 @@ you -> CLI (doctor) -> setup (agents, binary) and workspace (database, project)
 | Package | Responsibility |
 | --- | --- |
 | `cmd/inktrace` | Entry point; calls `cli` |
-| `internal/cli` | Parses `remember`, `recall`, `list`, `forget`, `digest`, `seed`, `prune`, `usage`, `export`, `import`, `project link`, `setup`, `doctor` and `version`; starts the server for `mcp` |
+| `internal/cli` | Parses `remember`, `recall`, `list`, `confirm`, `forget`, `digest`, `seed`, `prune`, `usage`, `export`, `import`, `project link`, `setup`, `doctor` and `version`; starts the server for `mcp` |
 | `internal/mcp` | `remember`, `recall` and `forget` as MCP tools over stdio, answering in plain text |
 | `internal/setup` | Registers the MCP server with an agent and adds the digest hook to its hook file, and checks both and the `inktrace` on `PATH`; no database |
 | `internal/workspace` | Picks the database file and binds it to the project of one directory |
@@ -134,7 +134,14 @@ you -> CLI (doctor) -> setup (agents, binary) and workspace (database, project)
   hash the files of the entries they print again. If one differs or is gone, the
   entry is labelled, as in `#12 [decision, may be stale]`; a file that cannot be
   read does not count. The check reads the current working tree, so another branch
-  can show the mark. Saving the same text, kind and files again clears it.
+  can show the mark. `confirm` clears it, and so does saving the same text,
+  kind and files again.
+- **confirm** (`inktrace confirm ID`, CLI only): for a memory that is still
+  right. `memory` hashes its stored paths again, from the project root, and
+  `store` replaces the hashes; the text, date and provenance stay. If any file is
+  gone or unreadable, it fails and changes nothing. A memory without files, global
+  ones included, is an error, and a superseded memory or an id of another project
+  is "not found". It succeeds on an unmarked memory, and is not in the usage log.
 - **recall by id** (`recall --id ID`; MCP: `id` instead of `query`): returns that
   one memory in full, then its files, marking each changed one, then who saved
   it, as in `saved by: claude-code, session S, at commit 0123456789ab`. Unknown

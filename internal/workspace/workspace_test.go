@@ -243,6 +243,13 @@ func TestStaleMark(t *testing.T) {
 				t.Errorf("saved again: %+v", saved)
 			}
 			check("decision")
+
+			write("newer")
+			check("decision, may be stale")
+			if err := w.Confirm(ctx, 1); err != nil {
+				t.Fatalf("confirm: %v", err)
+			}
+			check("decision")
 		})
 	}
 }

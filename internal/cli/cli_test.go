@@ -332,6 +332,84 @@ func TestListStale(t *testing.T) {
 	}
 }
 
+func TestConfirm(t *testing.T) {
+	isolate(t)
+	dir, other := t.TempDir(), t.TempDir()
+	sub := filepath.Join(dir, "sub")
+	if err := os.Mkdir(sub, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "a.go")
+	write := func(content string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("one")
+	// A commit, so that the entry has provenance to keep.
+	commit := func() {
+		t.Helper()
+		args := []string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com",
+			"commit", "-q", "--allow-empty", "-m", "c"}
+		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+			t.Fatalf("git commit: %v: %s", err, out)
+		}
+	}
+	if out, err := exec.Command("git", "init", "-q", dir).CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v: %s", err, out)
+	}
+	commit()
+	ok := func(from string, args ...string) string {
+		t.Helper()
+		code, out, errOut := runIn(t, from, args...)
+		if code != exitOK {
+			t.Fatalf("%q: %d %q %q", args, code, out, errOut)
+		}
+		return out
+	}
+	fails := func(from, id string) {
+		t.Helper()
+		code, out, errOut := runIn(t, from, "confirm", id)
+		if code != exitError || out != "" || !strings.Contains(errOut, "confirm #"+id+": ") {
+			t.Errorf("confirm %s: %d %q %q", id, code, out, errOut)
+		}
+	}
+
+	ok(dir, "remember", "--kind", "gotcha", "--file", "a.go", "port is 80")
+	before := ok(dir, "recall", "--id", "1")
+	if !strings.Contains(before, "commit") {
+		t.Fatalf("no commit recorded: %q", before)
+	}
+	write("two")
+	commit()
+	fails(other, "1")
+	if got := ok(sub, "confirm", "#1"); got != "confirmed #1\n" {
+		t.Errorf("confirm: %q", got)
+	}
+	if got := ok(dir, "list", "--stale"); got != "" {
+		t.Errorf("list --stale: %q", got)
+	}
+	if got := ok(dir, "recall", "--id", "1"); got != before {
+		t.Errorf("recall: %q, want %q", got, before)
+	}
+
+	write("three")
+	if got := ok(dir, "list", "--stale"); !strings.Contains(got, "may be stale") {
+		t.Errorf("after another edit: %q", got)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	fails(dir, "1")
+	if got := ok(dir, "list", "--stale"); !strings.Contains(got, "may be stale") {
+		t.Errorf("after a failed confirm: %q", got)
+	}
+
+	ok(dir, "remember", "--supersedes", "1", "port is 8080")
+	fails(dir, "1")
+}
+
 func TestPrune(t *testing.T) {
 	isolate(t)
 	one, two, broken := t.TempDir(), t.TempDir(), t.TempDir()
@@ -497,6 +575,11 @@ func TestErrors(t *testing.T) {
 		{[]string{"setup", "cursor"}, exitUsage},
 		{[]string{"setup", "claude", "codex"}, exitUsage},
 		{[]string{"setup", "--global", "claude"}, exitUsage},
+		{[]string{"confirm"}, exitUsage},
+		{[]string{"confirm", "1", "2"}, exitUsage},
+		{[]string{"confirm", "one"}, exitUsage},
+		{[]string{"confirm", "0"}, exitUsage},
+		{[]string{"confirm", "1"}, exitError},
 		{[]string{"forget"}, exitUsage},
 		{[]string{"forget", "1", "2"}, exitUsage},
 		{[]string{"forget", "one"}, exitUsage},

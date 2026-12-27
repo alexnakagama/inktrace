@@ -312,6 +312,12 @@ func (w *Workspace) Forget(ctx context.Context, id int64) error {
 	return w.service.Forget(ctx, w.project, id)
 }
 
+// Confirm clears the stale mark of one memory of the project; see
+// memory.Service.Confirm.
+func (w *Workspace) Confirm(ctx context.Context, id int64) error {
+	return w.service.Confirm(ctx, w.project, id)
+}
+
 // Close closes the database.
 func (w *Workspace) Close() error {
 	return w.db.Close()

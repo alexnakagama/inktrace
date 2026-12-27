@@ -131,6 +131,7 @@ inktrace remember --file Makefile "make verify runs lint, test and build"
 inktrace recall "tests"
 inktrace list
 inktrace list --stale   # only memories whose files changed
+inktrace confirm ID     # still right after its files changed
 inktrace forget ID
 ```
 
@@ -149,8 +150,9 @@ changed; `inktrace recall --id ID` prints its full text. Then:
 
 - If it is wrong, replace it with `inktrace remember --supersedes ID`.
 - If it is useless, remove it with `inktrace forget ID`.
-- If it is still right, save the same text again with the same `--kind` and every
-  `--file`. This adds nothing and clears the mark.
+- If it is still right, run `inktrace confirm ID`. This clears the mark and keeps
+  everything else. It fails if one of the files is gone; then save the same text
+  again with the same `--kind` and the files that remain.
 
 A memory belongs to the project of the current folder. Clones and worktrees of a
 repository share one project. If you move a repository that has no remote, run
