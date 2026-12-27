@@ -216,3 +216,24 @@ func TestMovedPath(t *testing.T) {
 		}
 	}
 }
+
+func TestHead(t *testing.T) {
+	ctx := context.Background()
+	root := isolate(t)
+	if got := project.Head(ctx, root); got != "" {
+		t.Errorf("outside git = %q", got)
+	}
+	empty := mkdir(t, filepath.Join(root, "empty"))
+	git(t, empty, "init", "-q")
+	if got := project.Head(ctx, empty); got != "" {
+		t.Errorf("without commits = %q", got)
+	}
+	dir := repo(t, filepath.Join(root, "repo"), "")
+	out, err := exec.Command("git", "-C", dir, "rev-parse", "HEAD").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := project.Head(ctx, mkdir(t, filepath.Join(dir, "sub"))), strings.TrimSpace(string(out)); got != want {
+		t.Errorf("Head = %q, want %q", got, want)
+	}
+}

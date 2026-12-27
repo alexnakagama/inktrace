@@ -1,3 +1,4 @@
+Status: done 2026-12-27
 # Provenance
 **Goal:** record which agent, session and commit saved each memory, and show it when one memory is recalled by id.
 **ADR:** [0003](../../decisions/0003-budgeted-curated-memory.md) ("Session, commit and file details appear only on request")

@@ -42,6 +42,10 @@ const (
 	titleChars  = 80
 	// projectChars is the most characters a project's name takes in a label.
 	projectChars = 80
+	// sourceChars is the most characters kept of an agent or session name, and
+	// commitChars how many of a commit hash are shown.
+	sourceChars = 64
+	commitChars = 12
 )
 
 // The digest starts with the newest entries of digestFirstKinds, at most
@@ -196,6 +200,9 @@ func (s Saved) Report(supersedes int64, hint string) string {
 // Only the Path of each of m.Files is read, and only a project memory can have
 // them; see WithFiles. Saving a project memory's text again with files replaces
 // its files; without files they stay as they are.
+//
+// m.Agent and m.Session are put on one line and cut to sourceChars, and a global
+// memory keeps no m.Commit. A duplicate keeps the ones it was first saved with.
 func (s *Service) Remember(ctx context.Context, m Memory, supersedes int64) (Saved, error) {
 	if m.ProjectID <= 0 {
 		return Saved{}, errNoProject
@@ -230,6 +237,10 @@ func (s *Service) Remember(ctx context.Context, m Memory, supersedes int64) (Sav
 		if m.Files, err = s.hash(m.Scope, m.Files); err != nil {
 			return Saved{}, fmt.Errorf("remember: %w", err)
 		}
+	}
+	m.Agent, m.Session = sourceName(m.Agent), sourceName(m.Session)
+	if m.Scope == ScopeGlobal {
+		m.Commit = ""
 	}
 	m.ID, m.SupersededBy = 0, 0
 	m.UID = rand.Text()
@@ -277,6 +288,16 @@ func (s *Service) Remember(ctx context.Context, m Memory, supersedes int64) (Sav
 		return Saved{}, supersedeError(m.Scope, supersedes, err)
 	}
 	return Saved{ID: id, Similar: similar}, nil
+}
+
+// sourceName makes a value given by a client safe to store: one line of at most
+// sourceChars characters.
+func sourceName(name string) string {
+	name = strings.Join(strings.Fields(name), " ")
+	if r := []rune(name); len(r) > sourceChars {
+		name = string(r[:sourceChars])
+	}
+	return name
 }
 
 // hash returns the files with their current content hashed.
@@ -447,7 +468,7 @@ func (s *Service) recallText(found []Memory) string {
 }
 
 // RecallID returns one current memory of the project, or a global one, in full,
-// followed by its files and which of them changed. It returns ErrNotFound if neither has that id.
+// followed by its files, which of them changed, and who saved it. It returns ErrNotFound if neither has that id.
 func (s *Service) RecallID(ctx context.Context, projectID, id int64) (string, error) {
 	if projectID <= 0 {
 		return "", errNoProject
@@ -486,15 +507,38 @@ func checkID(id int64) error {
 	return nil
 }
 
-// entryText is one entry in full and its files, cut to MaxRecallChars.
+// entryText is one entry in full, its files and its provenance, cut to
+// MaxRecallChars.
 func (s *Service) entryText(m Memory) string {
 	files, stale := s.fileLine(m)
 	entry := fullEntry(m, stale)
+	details := files + provenanceLine(m)
 	// Only content that is mostly line breaks, which are indented, is cut here.
-	if r, room := []rune(entry), MaxRecallChars-utf8.RuneCountInString(files); len(r) > room {
+	if r, room := []rune(entry), MaxRecallChars-utf8.RuneCountInString(details); len(r) > room {
 		entry = string(r[:room-2]) + "…\n"
 	}
-	return entry + files
+	return entry + details
+}
+
+// provenanceLine returns the line telling which agent, session and commit saved
+// m, leaving out the unknown ones, or "" if none is known.
+func provenanceLine(m Memory) string {
+	var parts []string
+	head := "    saved: "
+	if m.Agent != "" {
+		head = "    saved by: "
+		parts = append(parts, m.Agent)
+	}
+	if m.Session != "" {
+		parts = append(parts, "session "+m.Session)
+	}
+	if m.Commit != "" {
+		parts = append(parts, "at commit "+m.Commit[:min(len(m.Commit), commitChars)])
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return head + strings.Join(parts, ", ") + "\n"
 }
 
 // stale reports whether any file of m changed since it was saved.

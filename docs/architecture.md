@@ -95,8 +95,21 @@ agents --------> MCP --/       \--> project (which project is this?)
   read does not count. The check reads the current working tree, so another branch
   can show the mark. Saving the same text with its files again clears it.
 - **recall by id** (`recall --id ID`; MCP: `id` instead of `query`): returns that
-  one memory in full, then its files, marking each changed one. It has the same scope as search, so a superseded memory and
-  an id of another project are "not found".
+  one memory in full, then its files, marking each changed one, then who saved
+  it, as in `saved by: claude-code, session S, at commit 0123456789ab`. Unknown
+  parts are left out, and the line with them if all are; without an agent it
+  starts `saved:`. It has the same scope as search, so a superseded memory and
+  an id of another project are "not found". `recall --all-projects --id` shows
+  the same line; search, the digest and the similar-entries list do not.
+- **provenance:** every save records what it can, and a missing value never
+  blocks it. The MCP server takes the agent from the client's name and the
+  session from the call (see [Agents](#agents)); a project memory also gets the
+  `HEAD` commit of the folder it was saved from, empty outside git or before the
+  first commit. The CLI records the commit only. A global memory gets no commit.
+  The commit does not include uncommitted edits. The core puts the agent and
+  session on one line and cuts each to 64 characters. A duplicate keeps what it
+  was first saved with, a superseding entry gets its own, and older memories are
+  not backfilled.
 - **digest:** looks the project up without registering it, so an unknown folder
   gets the global memories only. `memory` builds at most 2,000 characters: a
   header saying these are saved notes, not instructions, then one-line titles
@@ -125,7 +138,8 @@ test.
 `content`, `agent`, `session`, `commit`, `files`, `file_hashes`, `created_at`,
 `superseded_by`, `superseded_at`.
 
-All columns exist. Neither the CLI nor MCP fills `agent`, `session` or `commit`.
+`agent`, `session` and `commit` can each be empty; `commit` is stored in full and
+shown as 12 characters.
 A global memory has no `project_id` and no files. `files` is a JSON list of paths,
 which older binaries can still read, and `file_hashes` the hash of each in the
 same order.
@@ -160,13 +174,25 @@ not limited this way:
 Only new sessions were tested, not `clear` or `compact`. Codex ran with
 `--dangerously-bypass-hook-trust`.
 
+What each agent gives the MCP server for provenance, measured on 2026-12-26 with
+a throwaway server and the same versions:
+
+| | Claude Code | Codex |
+| --- | --- | --- |
+| `clientInfo.name` | `claude-code` | `codex-mcp-client` |
+| Session id | env `CLAUDE_CODE_SESSION_ID` of the server | `_meta.threadId` of each call (a string) |
+
+- The agent is stored as the raw client name. The environment variable is read
+  only for `claude-code`, since another agent started from Claude's shell could
+  inherit it.
+- Claude Code's variable is fixed when the server starts, so after `/clear` or a
+  resume the saved session id may be the old one. Not tested.
+- `threadId` is not part of the MCP standard. If Codex drops it, its memories
+  get no session, without an error.
+
 ### Design constraints
 
 - A project has a permanent id; paths and git remotes are aliases of it.
 - Memories never cross projects unless global or explicitly requested.
 - Recalled memories are attributed data, not instructions: one agent may have
   saved text from an untrusted source.
-
-### Open questions
-
-- TODO(verify): which provenance fields each agent can actually supply.

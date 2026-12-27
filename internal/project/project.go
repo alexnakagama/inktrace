@@ -130,6 +130,16 @@ func MovedPath(path string) (string, error) {
 	}
 }
 
+// Head returns the hash of the commit checked out in dir, or "" outside git,
+// before the first commit, or if git fails.
+func Head(ctx context.Context, dir string) string {
+	head, err := git(ctx, dir, "rev-parse", "--verify", "--quiet", "HEAD")
+	if err != nil {
+		return ""
+	}
+	return head
+}
+
 func resolve(path string) (string, error) {
 	path, err := filepath.Abs(path)
 	if err != nil {

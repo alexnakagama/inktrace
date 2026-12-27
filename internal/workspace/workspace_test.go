@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -210,5 +211,51 @@ func TestDefaultDatabaseIsUnderHome(t *testing.T) {
 	path := filepath.Join(root, "home", ".local", "share", "inktrace", "inktrace.db")
 	if _, err := os.Stat(path); err != nil {
 		t.Errorf("database: %v", err)
+	}
+}
+
+func TestProvenance(t *testing.T) {
+	root := isolate(t)
+	ctx := context.Background()
+	repo, plain := filepath.Join(root, "repo"), t.TempDir()
+	git := func(args ...string) string {
+		t.Helper()
+		args = append([]string{"-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid"}, args...)
+		out, err := exec.Command("git", args...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	if err := os.Mkdir(repo, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	git("init", "-q")
+	git("commit", "-q", "--allow-empty", "-m", "x")
+	head := git("rev-parse", "HEAD")
+
+	for _, tt := range []struct {
+		dir, text string
+		global    bool
+		want      string
+	}{
+		{repo, "in a repo", false, "    saved by: codex, session S, at commit " + head[:12] + "\n"},
+		{plain, "outside git", false, "    saved by: codex, session S\n"},
+		{repo, "everywhere", true, "    saved by: codex, session S\n"},
+	} {
+		w := open(t, tt.dir)
+		w.SetSource("codex", "S")
+		saved, err := w.Remember(ctx, "", tt.text, tt.global, 0, nil)
+		if err != nil {
+			t.Fatalf("%s: %v", tt.text, err)
+		}
+		label := "fact"
+		if tt.global {
+			label += ", global"
+		}
+		want := fmt.Sprintf("#%d [%s] %s\n%s", saved.ID, label, tt.text, tt.want)
+		if got, err := w.RecallID(ctx, saved.ID); err != nil || got != want {
+			t.Errorf("%s: %q, %v, want %q", tt.text, got, err, want)
+		}
 	}
 }

@@ -198,5 +198,7 @@ new session.
 
 ## Follow-ups
 
-- Decide how much provenance each agent can supply.
+- ~~Decide how much provenance each agent can supply.~~ Done (2026-12-26): agent,
+  session and commit, shown only by recall by id (see
+  [architecture](../architecture.md#agents)).
 - Plan the first release with `plan-feature`.

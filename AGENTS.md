@@ -6,7 +6,9 @@ learn about a project.
 **Status:** early. The CLI and the MCP server (`inktrace mcp`) offer `remember`,
 `recall` and `forget` for the current project, with superseding and similar-entry
 warnings. A memory can name the files it is about (`--file PATH` in the CLI,
-`files` in MCP) and is marked "may be stale" once one of them changes. A memory saved as global (`--global` in the CLI, `global: true` in MCP)
+`files` in MCP) and is marked "may be stale" once one of them changes. Recalling
+one memory by id also shows the agent, session and commit that saved it, where
+known (the CLI records only the commit). A memory saved as global (`--global` in the CLI, `global: true` in MCP)
 shows up in every project, and `forget` erases it for all of them.
 `inktrace recall --all-projects "words"` searches every project and names each
 result's project; it is CLI only and shows no "may be stale" marks.

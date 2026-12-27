@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -23,9 +24,15 @@ func isolate(t *testing.T) {
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	t.Setenv("GIT_CEILING_DIRECTORIES", root)
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "")
 }
 
 func connect(t *testing.T, dir string) *sdk.ClientSession {
+	t.Helper()
+	return connectAs(t, dir, "test")
+}
+
+func connectAs(t *testing.T, dir, name string) *sdk.ClientSession {
 	t.Helper()
 	ctx := context.Background()
 	serverSide, clientSide := sdk.NewInMemoryTransports()
@@ -34,7 +41,7 @@ func connect(t *testing.T, dir string) *sdk.ClientSession {
 		t.Fatalf("connect server: %v", err)
 	}
 	t.Cleanup(func() { server.Close() })
-	client, err := sdk.NewClient(&sdk.Implementation{Name: "test", Version: "dev"}, nil).Connect(ctx, clientSide, nil)
+	client, err := sdk.NewClient(&sdk.Implementation{Name: name, Version: "dev"}, nil).Connect(ctx, clientSide, nil)
 	if err != nil {
 		t.Fatalf("connect client: %v", err)
 	}
@@ -83,7 +90,7 @@ func TestTools(t *testing.T) {
 		"saved #2\nsimilar entries (to replace one, call remember again with supersedes set to its id):\n#1 [gotcha] deploy token lives in vault")
 	want(t, s, "remember", map[string]any{"text": "releases are cut on Fridays", "supersedes": 1}, "saved #3, superseding #1")
 	want(t, s, "recall", map[string]any{"query": "Fridays"}, "#3 [fact] releases are cut on Fridays\n")
-	want(t, s, "recall", map[string]any{"id": 3}, "#3 [fact] releases are cut on Fridays\n")
+	want(t, s, "recall", map[string]any{"id": 3}, "#3 [fact] releases are cut on Fridays\n    saved by: test\n")
 	want(t, s, "forget", map[string]any{"id": 3}, "forgot #3")
 	want(t, s, "recall", map[string]any{"query": "Fridays"}, "no memories found")
 
@@ -96,6 +103,35 @@ func TestTools(t *testing.T) {
 	wantError(t, s, "recall", map[string]any{"id": -1}, "invalid id")
 	wantError(t, s, "recall", map[string]any{"id": 99}, "not found")
 	wantError(t, s, "forget", map[string]any{"id": 99}, "not found")
+}
+
+func TestProvenance(t *testing.T) {
+	isolate(t)
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "from-env")
+	dir := t.TempDir()
+
+	tests := []struct {
+		client string
+		meta   sdk.Meta
+		line   string
+	}{
+		{"codex-mcp-client", sdk.Meta{"threadId": "thread-1"}, "saved by: codex-mcp-client, session thread-1"},
+		{"claude-code", nil, "saved by: claude-code, session from-env"},
+		{"claude-code", sdk.Meta{"threadId": 7}, "saved by: claude-code, session from-env"},
+		{"other", nil, "saved by: other"},
+	}
+	for i, tc := range tests {
+		s := connectAs(t, dir, tc.client)
+		text := fmt.Sprintf("note %d", i)
+		res, err := s.CallTool(context.Background(), &sdk.CallToolParams{
+			Meta: tc.meta, Name: "remember", Arguments: map[string]any{"text": text},
+		})
+		if err != nil || res.IsError {
+			t.Fatalf("remember as %s: %v, %+v", tc.client, err, res)
+		}
+		id := i + 1
+		want(t, s, "recall", map[string]any{"id": id}, fmt.Sprintf("#%d [fact] %s\n    %s\n", id, text, tc.line))
+	}
 }
 
 func TestProjectsStaySeparate(t *testing.T) {
@@ -116,7 +152,7 @@ func TestGlobalMemoriesReachEveryProject(t *testing.T) {
 
 	want(t, one, "remember", map[string]any{"text": "small diffs", "kind": "preference", "global": true}, "saved #1")
 	want(t, two, "recall", map[string]any{"query": "diffs"}, "#1 [preference, global] small diffs\n")
-	want(t, two, "recall", map[string]any{"id": 1}, "#1 [preference, global] small diffs\n")
+	want(t, two, "recall", map[string]any{"id": 1}, "#1 [preference, global] small diffs\n    saved by: test\n")
 	want(t, two, "forget", map[string]any{"id": 1}, "forgot #1")
 	want(t, one, "recall", map[string]any{"query": "diffs"}, "no memories found")
 }
@@ -137,9 +173,9 @@ func TestFiles(t *testing.T) {
 
 	want(t, s, "remember", args, "saved #1")
 	write("two")
-	want(t, s, "recall", map[string]any{"id": 1}, "#1 [fact, may be stale] port is 80\n    files: a.go (changed)\n")
+	want(t, s, "recall", map[string]any{"id": 1}, "#1 [fact, may be stale] port is 80\n    files: a.go (changed)\n    saved by: test\n")
 	want(t, s, "remember", args, "already saved as #1, files updated")
-	want(t, s, "recall", map[string]any{"id": 1}, "#1 [fact] port is 80\n    files: a.go\n")
+	want(t, s, "recall", map[string]any{"id": 1}, "#1 [fact] port is 80\n    files: a.go\n    saved by: test\n")
 	wantError(t, s, "remember", map[string]any{"text": "x", "files": []string{"missing.go"}}, "missing.go")
 }
 

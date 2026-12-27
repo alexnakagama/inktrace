@@ -18,6 +18,10 @@ type Workspace struct {
 	db      *store.DB
 	service *memory.Service
 	project int64
+	// dir is where the commit of a saved memory is read.
+	dir string
+	// agent and session name who is saving; see SetSource.
+	agent, session string
 }
 
 // Open opens the database named by INKTRACE_DB, or the default one, for the
@@ -32,7 +36,7 @@ func Open(ctx context.Context, dir string) (*Workspace, error) {
 		db.Close()
 		return nil, err
 	}
-	return &Workspace{db: db, service: newService(db, aliases, dir), project: id}, nil
+	return &Workspace{db: db, service: newService(db, aliases, dir), project: id, dir: dir}, nil
 }
 
 // Digest returns the digest of the project of dir; see memory.Service.Digest.
@@ -129,13 +133,22 @@ func openStore(ctx context.Context) (*store.DB, error) {
 	return store.Open(ctx, path)
 }
 
+// SetSource names the agent and the session that the next memories are saved by.
+// Either may be empty.
+func (w *Workspace) SetSource(agent, session string) {
+	w.agent, w.session = agent, session
+}
+
 // Remember saves a memory of the project, or a global one; see
 // memory.Service.Remember. files are the paths of the files it is about, relative
-// to the directory the Workspace was opened in.
+// to the directory the Workspace was opened in. A project memory also records
+// the commit checked out there.
 func (w *Workspace) Remember(ctx context.Context, kind, text string, global bool, supersedes int64, files []string) (memory.Saved, error) {
-	m := memory.Memory{ProjectID: w.project, Kind: kind, Content: text}
+	m := memory.Memory{ProjectID: w.project, Kind: kind, Content: text, Agent: w.agent, Session: w.session}
 	if global {
 		m.Scope = memory.ScopeGlobal
+	} else {
+		m.Commit = project.Head(ctx, w.dir)
 	}
 	for _, f := range files {
 		m.Files = append(m.Files, memory.File{Path: f})

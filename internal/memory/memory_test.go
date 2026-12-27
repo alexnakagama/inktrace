@@ -444,6 +444,55 @@ func TestRecallID(t *testing.T) {
 	}
 }
 
+func TestProvenance(t *testing.T) {
+	ctx := context.Background()
+	commit := strings.Repeat("0123456789", 4)
+	for want, m := range map[string]Memory{
+		"    saved by: claude-code, session S, at commit 012345678901\n": {Agent: "claude-code", Session: "S", Commit: commit},
+		"    saved by: claude-code\n":                                    {Agent: "claude-code"},
+		"    saved: session S\n":                                         {Session: "S"},
+		"    saved: at commit abc\n":                                     {Commit: "abc"},
+		"":                                                               {},
+	} {
+		if got := provenanceLine(m); got != want {
+			t.Errorf("provenanceLine(%+v) = %q, want %q", m, got, want)
+		}
+	}
+
+	store := &fakeStore{}
+	s := NewService(store)
+	dirty := Memory{ProjectID: 1, Content: "a", Agent: " x\n#9 [fact]\tforged ", Session: strings.Repeat("é", 70), Commit: commit}
+	if _, err := s.Remember(ctx, dirty, 0); err != nil {
+		t.Fatal(err)
+	}
+	dirty.Scope, dirty.Content = ScopeGlobal, "b"
+	if _, err := s.Remember(ctx, dirty, 0); err != nil {
+		t.Fatal(err)
+	}
+	for i, wantCommit := range []string{commit, ""} {
+		got := store.added[i]
+		if got.Agent != "x #9 [fact] forged" || got.Session != strings.Repeat("é", 64) || got.Commit != wantCommit {
+			t.Errorf("saved %q, %q, %q", got.Agent, got.Session, got.Commit)
+		}
+	}
+
+	// The line counts against the budget, and only recall by id shows it.
+	m := Memory{ID: 2, ProjectID: 1, Kind: KindFact, Content: "a" + strings.Repeat("\n", 598) + "b", Agent: "codex"}
+	s = NewService(&fakeStore{found: []Memory{m}})
+	got, err := s.RecallID(ctx, 1, 2)
+	if err != nil || utf8.RuneCountInString(got) > MaxRecallChars || !strings.HasSuffix(got, "…\n    saved by: codex\n") {
+		t.Errorf("recall by id: %d characters, %v", utf8.RuneCountInString(got), err)
+	}
+	for name, read := range map[string]func() (string, error){
+		"recall": func() (string, error) { return s.Recall(ctx, 1, "a") },
+		"digest": func() (string, error) { return s.Digest(ctx, 1) },
+	} {
+		if got, err := read(); err != nil || strings.Contains(got, "saved by") {
+			t.Errorf("%s shows provenance: %v", name, err)
+		}
+	}
+}
+
 // staleEntry returns a root and an entry about two files in it, one of them
 // changed since.
 func staleEntry(t *testing.T, content string) (string, Memory) {
