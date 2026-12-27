@@ -56,6 +56,22 @@ func Digest(ctx context.Context, dir string) (string, error) {
 	return newService(db, aliases, dir).WithUsageLog().Digest(ctx, id)
 }
 
+// List lists the memories of the project of dir; see memory.Service.List. Like
+// Digest, it does not record an unknown project.
+func List(ctx context.Context, dir, kind string) (string, error) {
+	db, aliases, err := openDatabase(ctx, dir)
+	if err != nil {
+		return "", err
+	}
+	defer db.Close()
+
+	id, err := db.FindProject(ctx, aliases)
+	if err != nil {
+		return "", err
+	}
+	return newService(db, aliases, dir).List(ctx, id, kind)
+}
+
 // Usage summarizes the logged digest and recall sizes; see
 // memory.Service.Usage. Like Prune, it needs no project.
 func Usage(ctx context.Context) (string, error) {

@@ -95,6 +95,12 @@ Estimates assume about 4 characters per token.
   only on request.
 - Three tools only. Superseding is an option on `remember`.
 
+**Amended 2026-12-27:** `inktrace list` prints every current memory of the
+project and the global ones as one-line titles, with no cap, so a person can
+review them. It is CLI only, so MCP keeps three tools and neither the digest nor
+the tools point agents to it. An agent with shell access can still run it and
+get uncapped output.
+
 ### Keeping memories useful
 
 - `remember` rejects long entries, ignores exact duplicates, and returns similar

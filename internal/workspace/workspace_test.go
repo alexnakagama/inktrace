@@ -113,6 +113,46 @@ func TestDigestDoesNotRecordTheProject(t *testing.T) {
 	}
 }
 
+func TestList(t *testing.T) {
+	root := isolate(t)
+	ctx := context.Background()
+	one, two := t.TempDir(), t.TempDir()
+
+	for _, m := range []struct {
+		dir, text string
+		global    bool
+	}{
+		{one, "token lives in vault", false},
+		{two, "tests need docker", false},
+		{one, "small diffs", true},
+	} {
+		if _, err := open(t, m.dir).Remember(ctx, "fact", m.text, m.global, 0, nil); err != nil {
+			t.Fatalf("remember %q: %v", m.text, err)
+		}
+	}
+	global := "#3 [fact, global] small diffs\n"
+	for _, tc := range []struct{ name, dir, want string }{
+		{"one", one, global + "#1 [fact] token lives in vault\n"},
+		{"two", two, global + "#2 [fact] tests need docker\n"},
+		{"unknown", t.TempDir(), global},
+	} {
+		if got, err := List(ctx, tc.dir, ""); err != nil || got != tc.want {
+			t.Errorf("list %s: %q, %v, want %q", tc.name, got, err, tc.want)
+		}
+	}
+
+	db, err := sql.Open("sqlite", filepath.Join(root, "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var projects int
+	// Listing the unknown folder did not record it.
+	if err := db.QueryRow(`SELECT count(*) FROM projects`).Scan(&projects); err != nil || projects != 2 {
+		t.Errorf("projects: %d, %v, want 2", projects, err)
+	}
+}
+
 func TestLinkProject(t *testing.T) {
 	root := isolate(t)
 	ctx := context.Background()

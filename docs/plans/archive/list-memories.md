@@ -1,3 +1,4 @@
+Status: done 2026-12-27
 # List memories
 **Goal:** `inktrace list [--kind KIND]` prints every current memory of the project plus the global ones as one-line titles, so a person can review and clean them up without search words.
 **ADR:** [0003](../../decisions/0003-budgeted-curated-memory.md) (project isolation, token budget)

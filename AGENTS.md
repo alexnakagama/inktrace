@@ -12,6 +12,8 @@ known (the CLI records only the commit). A memory saved as global (`--global` in
 shows up in every project, and `forget` erases it for all of them.
 `inktrace recall --all-projects "words"` searches every project and names each
 result's project; it is CLI only and shows no "may be stale" marks.
+`inktrace list [--kind KIND]` prints every current memory of the project and the
+global ones as one-line titles, newest first, with no cap; it is CLI only.
 `inktrace digest` prints the session-start digest for a hook.
 `inktrace setup claude|codex` connects an agent: it registers the MCP server and
 adds that hook.

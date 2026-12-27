@@ -250,6 +250,34 @@ func TestDigest(t *testing.T) {
 	}
 }
 
+func TestList(t *testing.T) {
+	isolate(t)
+	dir := t.TempDir()
+	if code, out, errOut := runIn(t, dir, "list"); code != exitOK || out != "" || errOut != "no memories found\n" {
+		t.Errorf("empty list: %d %q %q", code, out, errOut)
+	}
+	for _, args := range [][]string{
+		{"remember", "the server port is 8080"},
+		{"remember", "--kind", "gotcha", "tests need docker"},
+	} {
+		if code, _, errOut := runIn(t, dir, args...); code != exitOK {
+			t.Fatalf("%q: %d %q", args, code, errOut)
+		}
+	}
+	gotcha := "#2 [gotcha] tests need docker\n"
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"list"}, gotcha + "#1 [fact] the server port is 8080\n"},
+		{[]string{"list", "--kind", "gotcha"}, gotcha},
+	} {
+		if code, out, errOut := runIn(t, dir, tc.args...); code != exitOK || out != tc.want || errOut != "" {
+			t.Errorf("%q: %d %q %q, want %q", tc.args, code, out, errOut, tc.want)
+		}
+	}
+}
+
 func TestPrune(t *testing.T) {
 	isolate(t)
 	one, two, broken := t.TempDir(), t.TempDir(), t.TempDir()
@@ -380,6 +408,8 @@ func TestErrors(t *testing.T) {
 		{[]string{"usage", "here"}, exitUsage},
 		{[]string{"usage", "--dry-run"}, exitUsage},
 		{[]string{"digest", "--kind", "fact"}, exitUsage},
+		{[]string{"list", "here"}, exitUsage},
+		{[]string{"list", "--kind", "nope"}, exitError},
 		{[]string{"setup"}, exitUsage},
 		{[]string{"setup", "cursor"}, exitUsage},
 		{[]string{"setup", "claude", "codex"}, exitUsage},

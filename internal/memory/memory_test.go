@@ -654,6 +654,73 @@ func TestDigestEmptyAndErrors(t *testing.T) {
 	}
 }
 
+func TestList(t *testing.T) {
+	ctx := context.Background()
+	long := strings.Repeat("é", MaxContentChars)
+	store := &fakeStore{found: []Memory{
+		globalEntry(100, "preference", "small\ndiffs"),
+		{ID: 99, ProjectID: 2, Kind: KindFact, Content: "secret"},
+	}}
+	// More titles than fit in a digest.
+	for i := range 40 {
+		store.found = append(store.found, Memory{ID: int64(40 - i), ProjectID: 1, Kind: "decision", Content: long})
+	}
+	s := NewService(store)
+
+	got, err := s.List(ctx, 1, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSuffix(got, "\n"), "\n")
+	if len(lines) != 41 || lines[0] != "#100 [preference, global] small diffs" ||
+		!strings.HasPrefix(lines[40], "#1 [decision] ") {
+		t.Errorf("%d lines:\n%s", len(lines), got)
+	}
+	if n := utf8.RuneCountInString(got); n <= MaxDigestChars {
+		t.Errorf("only %d characters", n)
+	}
+	if strings.Contains(got, "secret") {
+		t.Error("shows another project's entry")
+	}
+
+	got, err = s.List(ctx, 1, "preference")
+	if want := "#100 [preference, global] small diffs\n"; got != want || err != nil {
+		t.Errorf("by kind: %q, %v", got, err)
+	}
+	got, err = s.List(ctx, 0, "")
+	if want := "#100 [preference, global] small diffs\n"; got != want || err != nil {
+		t.Errorf("without a project: %q, %v", got, err)
+	}
+	if len(store.usage) != 0 {
+		t.Errorf("logged usage: %+v", store.usage)
+	}
+}
+
+func TestListMarksStale(t *testing.T) {
+	root, m := staleEntry(t, "port is 80")
+	got, err := NewService(&fakeStore{found: []Memory{m}}).WithFiles(root, root).List(context.Background(), 1, "")
+	if want := "#2 [decision, may be stale] port is 80\n"; got != want || err != nil {
+		t.Errorf("list = %q, %v", got, err)
+	}
+}
+
+func TestListEmptyAndErrors(t *testing.T) {
+	ctx := context.Background()
+	if got, err := NewService(&fakeStore{}).List(ctx, 1, ""); got != "" || err != nil {
+		t.Errorf("no memories: got %q, %v", got, err)
+	}
+	if _, err := NewService(&fakeStore{}).List(ctx, -1, ""); err == nil {
+		t.Error("negative project: want error")
+	}
+	if _, err := NewService(&fakeStore{}).List(ctx, 1, "todo"); err == nil || !strings.Contains(err.Error(), "unknown kind") {
+		t.Errorf("unknown kind: %v", err)
+	}
+	boom := errors.New("boom")
+	if _, err := NewService(&fakeStore{err: boom}).List(ctx, 1, ""); !errors.Is(err, boom) {
+		t.Errorf("error = %v", err)
+	}
+}
+
 func globalEntry(id int64, kind, content string) Memory {
 	return Memory{ID: id, Scope: ScopeGlobal, Kind: kind, Content: content}
 }

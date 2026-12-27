@@ -25,6 +25,7 @@ Usage:
   inktrace recall --id ID
   inktrace recall --all-projects "words"    search every project, naming each one
   inktrace recall --all-projects --id ID
+  inktrace list [--kind KIND]    list every memory of this project, newest first
   inktrace forget ID
   inktrace mcp    serve these three to agents, over stdin and stdout
   inktrace digest    print a short list of memories, for a session-start hook
@@ -82,6 +83,8 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	case "recall":
 		flags.Func("id", "", idFlag(&id))
 		flags.BoolVar(&allProjects, "all-projects", false, "")
+	case "list":
+		flags.StringVar(&kind, "kind", "", "")
 	case "prune":
 		flags.BoolVar(&dryRun, "dry-run", false, "")
 	case "project":
@@ -108,7 +111,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 	switch {
-	case command == "mcp" || command == "digest" || command == "prune" || command == "usage":
+	case command == "mcp" || command == "digest" || command == "list" || command == "prune" || command == "usage":
 		if flags.NArg() != 0 {
 			fmt.Fprintf(stderr, "inktrace: %s takes no arguments\n\n%s", command, usage)
 			return exitUsage
@@ -261,7 +264,7 @@ func run(ctx context.Context, command, kind, text string, global bool, supersede
 	if command == "mcp" {
 		return mcp.Serve(ctx, dir)
 	}
-	// Unlike the commands below, digest must not record the project.
+	// Unlike the commands below, digest and list must not record the project.
 	if command == "digest" {
 		digest, err := workspace.Digest(ctx, dir)
 		if err != nil {
@@ -269,6 +272,13 @@ func run(ctx context.Context, command, kind, text string, global bool, supersede
 		}
 		_, err = io.WriteString(stdout, digest)
 		return err
+	}
+	if command == "list" {
+		found, err := workspace.List(ctx, dir, kind)
+		if err != nil {
+			return err
+		}
+		return writeFound(found, stdout, stderr)
 	}
 	ws, err := workspace.Open(ctx, dir)
 	if err != nil {
@@ -324,7 +334,7 @@ func recallAll(ctx context.Context, query string, id int64, stdout, stderr io.Wr
 	return writeFound(found, stdout, stderr)
 }
 
-// writeFound prints the result of a search.
+// writeFound prints the result of a search or a list.
 func writeFound(found string, stdout, stderr io.Writer) error {
 	if found == "" {
 		fmt.Fprintln(stderr, "no memories found")

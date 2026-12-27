@@ -4,8 +4,8 @@
 
 The CLI and the MCP server can save, search, replace and erase the memories of the
 current project and the global ones, and marks a memory whose files changed. The
-CLI also searches every project on request, prints the session-start digest,
-prunes superseded entries and relinks a moved folder to its memories. It also
+CLI also lists the current memories, searches every project on request, prints
+the session-start digest, prunes superseded entries and relinks a moved folder to its memories. It also
 logs the size of each digest and agent recall, and the CLI summarizes them. The
 CLI also connects an agent to inktrace (`setup`).
 Budgets and isolation rules are in
@@ -22,7 +22,7 @@ you -> CLI (setup) -> setup -> agent CLI and hook file
 | Package | Responsibility |
 | --- | --- |
 | `cmd/inktrace` | Entry point; calls `cli` |
-| `internal/cli` | Parses `remember`, `recall`, `forget`, `digest`, `prune`, `usage`, `project link` and `setup`; starts the server for `mcp` |
+| `internal/cli` | Parses `remember`, `recall`, `list`, `forget`, `digest`, `prune`, `usage`, `project link` and `setup`; starts the server for `mcp` |
 | `internal/mcp` | `remember`, `recall` and `forget` as MCP tools over stdio, answering in plain text |
 | `internal/setup` | Registers the MCP server with an agent and adds the digest hook to its hook file; no database |
 | `internal/workspace` | Picks the database file and binds it to the project of one directory |
@@ -32,7 +32,7 @@ you -> CLI (setup) -> setup -> agent CLI and hook file
 
 ### Data flow
 
-- **every command or tool call except `digest`, `prune`, `usage`,
+- **every command or tool call except `digest`, `list`, `prune`, `usage`,
   `project link`, `setup` and `recall --all-projects`:**
   `project` collects the aliases and `store` resolves them to one project id, creating the project on first use. Aliases of different
   projects, or a changed `origin`, make it fail. The directory is the current one
@@ -94,7 +94,13 @@ you -> CLI (setup) -> setup -> agent CLI and hook file
   characters. Global entries stay labelled `global`. No entry is marked stale,
   since a project can have several clones. `forget` does not reach other
   projects.
-- **stale mark:** recall, recall by id, the digest and the similar-entries list
+- **list** (`inktrace list [--kind KIND]`, CLI only): prints every current
+  memory of the project and every global one as one-line titles with ids, newest
+  first, with the labels of `recall` and no cap. `--kind` keeps one kind, and an
+  unknown one is an error. Like `digest`, it does not register an unknown
+  folder, which gets the global memories only. It is not in the usage log. With
+  nothing to show it prints `no memories found` to stderr.
+- **stale mark:** recall, recall by id, the list, the digest and the similar-entries list
   hash the files of the entries they print again. If one differs or is gone, the
   entry is labelled, as in `#12 [decision, may be stale]`; a file that cannot be
   read does not count. The check reads the current working tree, so another branch

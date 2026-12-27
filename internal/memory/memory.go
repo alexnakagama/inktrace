@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -237,8 +238,8 @@ func (s *Service) Remember(ctx context.Context, m Memory, supersedes int64) (Sav
 	if m.Kind == "" {
 		m.Kind = KindFact
 	}
-	if !slices.Contains(kinds, m.Kind) {
-		return Saved{}, fmt.Errorf("unknown kind %q; use one of %s", m.Kind, strings.Join(kinds, ", "))
+	if err := checkKind(m.Kind); err != nil {
+		return Saved{}, err
 	}
 	if m.Scope == "" {
 		m.Scope = ScopeProject
@@ -302,6 +303,13 @@ func (s *Service) Remember(ctx context.Context, m Memory, supersedes int64) (Sav
 		return Saved{}, supersedeError(m.Scope, supersedes, err)
 	}
 	return Saved{ID: id, Similar: similar}, nil
+}
+
+func checkKind(kind string) error {
+	if !slices.Contains(kinds, kind) {
+		return fmt.Errorf("unknown kind %q; use one of %s", kind, strings.Join(kinds, ", "))
+	}
+	return nil
 }
 
 // sourceName makes a value given by a client safe to store: one line of at most
@@ -650,6 +658,35 @@ func (s *Service) Digest(ctx context.Context, projectID int64) (string, error) {
 	text := digestHeader + out.String()
 	s.logUsage(ctx, UsageDigest, text, cut)
 	return text, nil
+}
+
+// List returns one title per line for every current memory of the project and
+// every global one, newest first, with no cap. kind limits it to one kind; ""
+// is every kind. Project id 0 gives the global entries only. It returns an empty
+// string when there is nothing to show, and it is not logged as usage.
+func (s *Service) List(ctx context.Context, projectID int64, kind string) (string, error) {
+	if projectID < 0 {
+		return "", errNoProject
+	}
+	var only []string
+	if kind != "" {
+		if err := checkKind(kind); err != nil {
+			return "", err
+		}
+		only = []string{kind}
+	}
+	found, err := s.store.Recent(ctx, projectID, only, math.MaxInt)
+	if err != nil {
+		return "", fmt.Errorf("list: %w", err)
+	}
+	var out strings.Builder
+	for _, m := range found {
+		// The project filter is enforced here, whatever the store returns.
+		if visible(m, projectID) {
+			out.WriteString(titleEntry(m, s.stale(m)))
+		}
+	}
+	return out.String(), nil
 }
 
 // fullEntry indents continuation lines so that saved text cannot pass itself
