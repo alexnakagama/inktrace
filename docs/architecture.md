@@ -3,7 +3,7 @@
 ## Today
 
 The CLI and the MCP server can save, search, replace and erase the memories of the
-current project and the global ones. The CLI also prints the session-start digest,
+current project and the global ones, and marks a memory whose files changed. The CLI also prints the session-start digest,
 prunes superseded entries and relinks a moved folder to its memories.
 Budgets and isolation rules are in
 [decision 0003](decisions/0003-budgeted-curated-memory.md).
@@ -20,8 +20,8 @@ agents --------> MCP --/       \--> project (which project is this?)
 | `internal/cli` | Parses `remember`, `recall`, `forget`, `digest`, `prune` and `project link`; starts the server for `mcp` |
 | `internal/mcp` | `remember`, `recall` and `forget` as MCP tools over stdio, answering in plain text |
 | `internal/workspace` | Picks the database file and binds it to the project of one directory |
-| `internal/memory` | Core rules: kinds, size limits, recall budget, duplicates and similar entries, scopes and project filter |
-| `internal/project` | Finds the aliases of the directory: path, git common directory, `origin` URL without credentials |
+| `internal/memory` | Core rules: kinds, size limits, recall budget, duplicates and similar entries, scopes and project filter, file hashes and the stale mark |
+| `internal/project` | Finds the aliases of the directory: path, git common directory, `origin` URL without credentials; the path is also the root for a memory's files |
 | `internal/store` | SQLite schema, full-text search, resolves aliases to a permanent project id, 100 MB cap |
 
 ### Data flow
@@ -40,6 +40,14 @@ agents --------> MCP --/       \--> project (which project is this?)
   text that exists only in a project is added.
   Otherwise the titles of up to 3 current entries that share at least half of
   their combined distinct words with it are listed; they never block the save.
+- **remember with files** (`files` in MCP; `--file PATH`, repeatable, in the
+  CLI): `memory` reads up to 5 regular files of 1 MiB each inside the project and
+  keeps the SHA-256 of each, with its path relative to the worktree root (outside
+  git, the folder itself), at most 200 characters. Relative paths start at the
+  folder the command or MCP server runs in. A global memory and a bare repository
+  cannot have files. Saving a project memory's text again with files replaces its
+  files and reports "files updated"; without files they stay. A superseding entry
+  does not inherit the old one's files.
 - **remember --supersedes ID:** the new memory is saved and the old one linked to
   it in one transaction. The old one must be a current memory of the project, or
   a global one if the new one is global, so one project cannot hide a global
@@ -69,8 +77,13 @@ agents --------> MCP --/       \--> project (which project is this?)
   that contain every word; `memory` keeps at most 3,000 characters, full entries
   first and then titles. Global entries are labelled, as in
   `#12 [preference, global]`.
+- **stale mark:** recall, recall by id, the digest and the similar-entries list
+  hash the files of the entries they print again. If one differs or is gone, the
+  entry is labelled, as in `#12 [decision, may be stale]`; a file that cannot be
+  read does not count. The check reads the current working tree, so another branch
+  can show the mark. Saving the same text with its files again clears it.
 - **recall by id** (`recall --id ID`; MCP: `id` instead of `query`): returns that
-  one memory in full. It has the same scope as search, so a superseded memory and
+  one memory in full, then its files, marking each changed one. It has the same scope as search, so a superseded memory and
   an id of another project are "not found".
 - **digest:** looks the project up without registering it, so an unknown folder
   gets the global memories only. `memory` builds at most 2,000 characters: a
@@ -97,11 +110,13 @@ test.
 
 `id` (short, local), `uid` (random, global), `scope` (global or project),
 `project_id`, `kind` (decision, fact, preference, gotcha),
-`content`, `agent`, `session`, `commit`, `files`, `created_at`, `superseded_by`,
-`superseded_at`.
+`content`, `agent`, `session`, `commit`, `files`, `file_hashes`, `created_at`,
+`superseded_by`, `superseded_at`.
 
-All columns exist. Neither the CLI nor MCP fills `agent`, `session`, `commit` or
-`files`. A global memory has no `project_id`.
+All columns exist. Neither the CLI nor MCP fills `agent`, `session` or `commit`.
+A global memory has no `project_id` and no files. `files` is a JSON list of paths,
+which older binaries can still read, and `file_hashes` the hash of each in the
+same order.
 
 `superseded_at` starts the 180 days. Entries already superseded when the column
 was added got the time of that upgrade. Entries superseded later by an older
@@ -112,7 +127,6 @@ binary have none, so only `prune` erases them.
 Nothing in this section exists yet.
 
 - `--all-projects`
-- marking entries as stale when their files change
 
 ## Agents
 

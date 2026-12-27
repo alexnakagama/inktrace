@@ -89,6 +89,18 @@ func Detect(ctx context.Context, dir string) ([]Alias, error) {
 	return aliases, nil
 }
 
+// Root returns the folder that holds the project's files, from the aliases
+// Detect returned: the worktree root, or the folder itself outside git. It
+// returns "" for a bare repository, which has no files.
+func Root(aliases []Alias) string {
+	for _, a := range aliases {
+		if a.Kind == KindPath {
+			return a.Value
+		}
+	}
+	return ""
+}
+
 // MovedPath returns the form Detect gave to path before it was moved or deleted:
 // absolute, with symlinks resolved in the deepest parent that still exists. It
 // fails if something is still at path.

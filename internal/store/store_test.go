@@ -68,7 +68,7 @@ func TestAddAndSearch(t *testing.T) {
 	_, err := db.Add(context.Background(), memory.Memory{
 		UID: "u1", Scope: memory.ScopeProject, ProjectID: mine, Kind: memory.KindFact,
 		Content: "deploy needs the staging token", Agent: "a", Session: "s", Commit: "c",
-		Files: []string{"x.go"},
+		Files: []memory.File{{Path: "x.go", Hash: "h1"}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -80,7 +80,7 @@ func TestAddAndSearch(t *testing.T) {
 		t.Fatalf("found %d, want 1", len(found))
 	}
 	m := found[0]
-	if m.ProjectID != mine || m.Agent != "a" || m.Commit != "c" || len(m.Files) != 1 {
+	if m.ProjectID != mine || m.Agent != "a" || m.Commit != "c" || len(m.Files) != 1 || m.Files[0] != (memory.File{Path: "x.go", Hash: "h1"}) {
 		t.Fatalf("got %+v", m)
 	}
 
@@ -279,6 +279,55 @@ func TestMigrate(t *testing.T) {
 	}
 	if indexes != 1 {
 		t.Errorf("%d memories_superseded indexes, want 1", indexes)
+	}
+	// An entry from before file_hashes has no files.
+	found := search(t, db, 0, "port")
+	if len(found) != 1 || len(found[0].Files) != 0 {
+		t.Errorf("after upgrading: found %+v", found)
+	}
+}
+
+func TestSetFiles(t *testing.T) {
+	ctx := context.Background()
+	db := openTest(t, filepath.Join(t.TempDir(), "t.db"))
+	mine, other := addProject(t, db), addProject(t, db)
+	old := remember(t, db, mine, "port is 80")
+	id := remember(t, db, mine, "port is 8080")
+	theirs := remember(t, db, other, "port is 22")
+	if err := db.Supersede(ctx, mine, old, id); err != nil {
+		t.Fatal(err)
+	}
+	shared := newMemory(0, "g", "port is 443")
+	shared.Scope = memory.ScopeGlobal
+	global, err := db.Add(ctx, shared)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	files := []memory.File{{Path: "a.go", Hash: "1"}, {Path: "b.go", Hash: "2"}}
+	for _, target := range []int64{old, theirs, global, global + 1} {
+		if ok, err := db.SetFiles(ctx, mine, target, files); ok || err != nil {
+			t.Errorf("set files of #%d = %v, %v, want false", target, ok, err)
+		}
+	}
+	if ok, err := db.SetFiles(ctx, mine, id, files); !ok || err != nil {
+		t.Fatalf("set files = %v, %v", ok, err)
+	}
+	m, err := db.Get(ctx, mine, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(m.Files, files) {
+		t.Errorf("files = %v, want %v", m.Files, files)
+	}
+	for _, target := range []int64{theirs, global} {
+		project := other
+		if target == global {
+			project = 0
+		}
+		if m, err := db.Get(ctx, project, target); err != nil || len(m.Files) != 0 {
+			t.Errorf("#%d: files = %v, error = %v", target, m.Files, err)
+		}
 	}
 }
 

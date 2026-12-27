@@ -131,6 +131,9 @@ func migrate(ctx context.Context, db *sql.DB) error {
 	if err := addSupersededAt(ctx, tx); err != nil {
 		return err
 	}
+	if err := addFileHashes(ctx, tx); err != nil {
+		return err
+	}
 	// Not in schema.sql, which runs before an old database has the column.
 	if _, err := tx.ExecContext(ctx, `
 		CREATE INDEX IF NOT EXISTS memories_superseded ON memories (superseded_at)
@@ -140,13 +143,29 @@ func migrate(ctx context.Context, db *sql.DB) error {
 	return tx.Commit()
 }
 
+// hasColumn reports whether the memories table has the column.
+func hasColumn(ctx context.Context, tx *sql.Tx, name string) (bool, error) {
+	var n int
+	err := tx.QueryRowContext(ctx,
+		`SELECT count(*) FROM pragma_table_info('memories') WHERE name = ?`, name).Scan(&n)
+	return n > 0, err
+}
+
+// addFileHashes adds the column to a database created without it.
+func addFileHashes(ctx context.Context, tx *sql.Tx) error {
+	found, err := hasColumn(ctx, tx, "file_hashes")
+	if err != nil || found {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `ALTER TABLE memories ADD COLUMN file_hashes TEXT NOT NULL DEFAULT '[]'`)
+	return err
+}
+
 // addSupersededAt adds the column to a database created without it. Entries
 // already superseded get the current time, as the real one is unknown.
 func addSupersededAt(ctx context.Context, tx *sql.Tx) error {
-	var n int
-	err := tx.QueryRowContext(ctx,
-		`SELECT count(*) FROM pragma_table_info('memories') WHERE name = 'superseded_at'`).Scan(&n)
-	if err != nil || n > 0 {
+	found, err := hasColumn(ctx, tx, "superseded_at")
+	if err != nil || found {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `ALTER TABLE memories ADD COLUMN superseded_at INTEGER`); err != nil {
@@ -215,11 +234,7 @@ func (d *DB) Supersede(ctx context.Context, projectID, oldID, newID int64) error
 }
 
 func insert(ctx context.Context, e execer, m memory.Memory) (int64, error) {
-	files := m.Files
-	if files == nil {
-		files = []string{}
-	}
-	encoded, err := json.Marshal(files)
+	paths, hashes, err := encodeFiles(m.Files)
 	if err != nil {
 		return 0, err
 	}
@@ -227,14 +242,71 @@ func insert(ctx context.Context, e execer, m memory.Memory) (int64, error) {
 	project := sql.NullInt64{Int64: m.ProjectID, Valid: m.Scope != memory.ScopeGlobal}
 	res, err := e.ExecContext(ctx, `
 		INSERT INTO memories
-			(uid, scope, project_id, kind, content, agent, session, "commit", files, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			(uid, scope, project_id, kind, content, agent, session, "commit", files, file_hashes, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		m.UID, m.Scope, project, m.Kind, m.Content, m.Agent, m.Session, m.Commit,
-		string(encoded), m.CreatedAt.Unix())
+		paths, hashes, m.CreatedAt.Unix())
 	if err != nil {
 		return 0, err
 	}
 	return res.LastInsertId()
+}
+
+// encodeFiles returns the values of the files and file_hashes columns.
+func encodeFiles(files []memory.File) (paths, hashes string, err error) {
+	p, h := make([]string, len(files)), make([]string, len(files))
+	for i, f := range files {
+		p[i], h[i] = f.Path, f.Hash
+	}
+	encodedPaths, err := json.Marshal(p)
+	if err != nil {
+		return "", "", err
+	}
+	encodedHashes, err := json.Marshal(h)
+	if err != nil {
+		return "", "", err
+	}
+	return string(encodedPaths), string(encodedHashes), nil
+}
+
+func decodeFiles(paths, hashes string) ([]memory.File, error) {
+	var p, h []string
+	if err := json.Unmarshal([]byte(paths), &p); err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal([]byte(hashes), &h); err != nil {
+		return nil, err
+	}
+	var files []memory.File
+	for i, path := range p {
+		f := memory.File{Path: path}
+		if i < len(h) {
+			f.Hash = h[i]
+		}
+		files = append(files, f)
+	}
+	return files, nil
+}
+
+// SetFiles replaces the files of the entry id. It reports false if the project
+// has no current memory with that id; a global one belongs to no project.
+func (d *DB) SetFiles(ctx context.Context, projectID, id int64, files []memory.File) (bool, error) {
+	paths, hashes, err := encodeFiles(files)
+	if err != nil {
+		return false, fmt.Errorf("set files: %w", err)
+	}
+	res, err := d.db.ExecContext(ctx, `
+		UPDATE memories SET files = ?, file_hashes = ?
+		WHERE id = ? AND project_id = ? AND superseded_by IS NULL`,
+		paths, hashes, id, projectID)
+	if err != nil {
+		return false, fmt.Errorf("set files: %w", fullError(err))
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("set files: %w", err)
+	}
+	return n > 0, nil
 }
 
 func supersede(ctx context.Context, e execer, projectID, oldID, newID int64) error {
@@ -446,7 +518,7 @@ func (d *DB) Recent(ctx context.Context, projectID int64, kinds []string, limit 
 
 // memoryColumns are the columns scanMemories reads, from a table named m.
 const memoryColumns = `m.id, m.uid, m.scope, COALESCE(m.project_id, 0), m.kind, m.content,
-	m.agent, m.session, m."commit", m.files, m.created_at`
+	m.agent, m.session, m."commit", m.files, m.file_hashes, m.created_at`
 
 // scanMemories reads every row and closes rows.
 func scanMemories(rows *sql.Rows) ([]memory.Memory, error) {
@@ -455,13 +527,14 @@ func scanMemories(rows *sql.Rows) ([]memory.Memory, error) {
 	var found []memory.Memory
 	for rows.Next() {
 		var m memory.Memory
-		var files string
+		var files, hashes string
 		var created int64
 		if err := rows.Scan(&m.ID, &m.UID, &m.Scope, &m.ProjectID, &m.Kind, &m.Content,
-			&m.Agent, &m.Session, &m.Commit, &files, &created); err != nil {
+			&m.Agent, &m.Session, &m.Commit, &files, &hashes, &created); err != nil {
 			return nil, err
 		}
-		if err := json.Unmarshal([]byte(files), &m.Files); err != nil {
+		var err error
+		if m.Files, err = decodeFiles(files, hashes); err != nil {
 			return nil, fmt.Errorf("files of #%d: %w", m.ID, err)
 		}
 		m.CreatedAt = time.Unix(created, 0).UTC()

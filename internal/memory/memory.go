@@ -77,7 +77,7 @@ type Memory struct {
 	Agent        string
 	Session      string
 	Commit       string
-	Files        []string
+	Files        []File
 	CreatedAt    time.Time
 	SupersededBy int64
 }
@@ -101,6 +101,8 @@ var ErrNotFound = errors.New("memory not found")
 // Supersede marks oldID as replaced by newID, and Replace does so while adding
 // the new memory, all or nothing. Delete erases a memory. Get, Supersede, Replace
 // and Delete return ErrNotFound if the project has no such (current) memory.
+// SetFiles replaces the files of a current memory of the project, and reports
+// false if it has none with that id, as for a global one.
 //
 // Purge erases the entries of every project that were superseded before the
 // given time, or all superseded ones if it is zero, and returns how many. With
@@ -113,6 +115,7 @@ type Store interface {
 	Replace(ctx context.Context, m Memory, oldID int64) (int64, error)
 	Supersede(ctx context.Context, projectID, oldID, newID int64) error
 	FindSame(ctx context.Context, projectID int64, kind, content string) (int64, error)
+	SetFiles(ctx context.Context, projectID, id int64, files []File) (bool, error)
 	Recent(ctx context.Context, projectID int64, kinds []string, limit int) ([]Memory, error)
 	Similar(ctx context.Context, projectID int64, content string, limit int) ([]Memory, error)
 	Purge(ctx context.Context, before time.Time, dryRun bool) (int, error)
@@ -121,11 +124,23 @@ type Store interface {
 // Service applies the memory rules on top of a Store.
 type Service struct {
 	store Store
+	// root is the project's folder, "" if it has none, and dir the one that
+	// relative file paths start at.
+	root, dir string
 }
 
 // NewService returns a Service that saves to store.
 func NewService(store Store) *Service {
 	return &Service{store: store}
+}
+
+// WithFiles returns a copy of the Service that accepts memories about files
+// inside root. Relative paths start at dir. An empty root means the project has
+// no files.
+func (s *Service) WithFiles(root, dir string) *Service {
+	c := *s
+	c.root, c.dir = root, dir
+	return &c
 }
 
 var errNoProject = errors.New("no project given")
@@ -135,6 +150,8 @@ type Saved struct {
 	ID int64
 	// Duplicate means the text was already saved as ID, so nothing was added.
 	Duplicate bool
+	// FilesUpdated means the files of a duplicate were replaced by the given ones.
+	FilesUpdated bool
 	// Similar lists the titles of current entries close to a new one, one per
 	// line.
 	Similar string
@@ -151,6 +168,9 @@ func (s Saved) Report(supersedes int64, hint string) string {
 	if supersedes != 0 && supersedes != s.ID {
 		out += fmt.Sprintf(", superseding #%d", supersedes)
 	}
+	if s.FilesUpdated {
+		out += ", files updated"
+	}
 	if s.Similar != "" {
 		out += fmt.Sprintf("\nsimilar entries (to replace one, %s):\n%s", hint, strings.TrimSuffix(s.Similar, "\n"))
 	}
@@ -163,6 +183,10 @@ func (s Saved) Report(supersedes int64, hint string) string {
 // saved with the same kind is not added again: for a project memory that
 // includes the global ones, for a global memory only them. Before adding one, it
 // purges the entries superseded more than SupersededTTL ago, in every project.
+//
+// Only the Path of each of m.Files is read, and only a project memory can have
+// them; see WithFiles. Saving a project memory's text again with files replaces
+// its files; without files they stay as they are.
 func (s *Service) Remember(ctx context.Context, m Memory, supersedes int64) (Saved, error) {
 	if m.ProjectID <= 0 {
 		return Saved{}, errNoProject
@@ -192,6 +216,12 @@ func (s *Service) Remember(ctx context.Context, m Memory, supersedes int64) (Sav
 	if m.Scope != ScopeProject && m.Scope != ScopeGlobal {
 		return Saved{}, fmt.Errorf("unknown scope %q; use %s or %s", m.Scope, ScopeProject, ScopeGlobal)
 	}
+	if len(m.Files) > 0 {
+		var err error
+		if m.Files, err = s.hash(m.Scope, m.Files); err != nil {
+			return Saved{}, fmt.Errorf("remember: %w", err)
+		}
+	}
 	m.ID, m.SupersededBy = 0, 0
 	m.UID = rand.Text()
 	m.CreatedAt = time.Now().UTC()
@@ -211,7 +241,13 @@ func (s *Service) Remember(ctx context.Context, m Memory, supersedes int64) (Sav
 				return Saved{}, supersedeError(m.Scope, supersedes, err)
 			}
 		}
-		return Saved{ID: same, Duplicate: true}, nil
+		saved := Saved{ID: same, Duplicate: true}
+		if len(m.Files) > 0 {
+			if saved.FilesUpdated, err = s.store.SetFiles(ctx, m.ProjectID, same, m.Files); err != nil {
+				return Saved{}, fmt.Errorf("remember: %w", err)
+			}
+		}
+		return saved, nil
 	}
 
 	// Looked up before saving, so that an error never follows a saved memory.
@@ -232,6 +268,21 @@ func (s *Service) Remember(ctx context.Context, m Memory, supersedes int64) (Sav
 		return Saved{}, supersedeError(m.Scope, supersedes, err)
 	}
 	return Saved{ID: id, Similar: similar}, nil
+}
+
+// hash returns the files with their current content hashed.
+func (s *Service) hash(scope string, files []File) ([]File, error) {
+	if scope == ScopeGlobal {
+		return nil, errors.New("a global memory cannot have files")
+	}
+	if s.root == "" {
+		return nil, errors.New("this project has no folder for files to be in")
+	}
+	paths := make([]string, len(files))
+	for i, f := range files {
+		paths[i] = f.Path
+	}
+	return hashFiles(s.root, s.dir, paths)
 }
 
 // supersedeError adds the rule about global memories where it may be the cause.
@@ -262,7 +313,7 @@ func (s *Service) similar(ctx context.Context, m Memory, skip int64) (string, er
 		if !visible(other, m.ProjectID) || other.ID == skip || overlap(words, wordSet(other.Content)) < similarThreshold {
 			continue
 		}
-		out.WriteString(titleEntry(other))
+		out.WriteString(titleEntry(other, s.stale(other)))
 		if shown++; shown == similarShown {
 			break
 		}
@@ -343,12 +394,13 @@ func (s *Service) Recall(ctx context.Context, projectID int64, query string) (st
 			continue
 		}
 		var entry string
+		stale := s.stale(m)
 		if full {
-			entry = fullEntry(m)
+			entry = fullEntry(m, stale)
 			full = used+utf8.RuneCountInString(entry) <= MaxRecallChars
 		}
 		if !full {
-			entry = titleEntry(m)
+			entry = titleEntry(m, stale)
 		}
 		n := utf8.RuneCountInString(entry)
 		if used+n > MaxRecallChars {
@@ -360,8 +412,8 @@ func (s *Service) Recall(ctx context.Context, projectID int64, query string) (st
 	return out.String(), nil
 }
 
-// RecallID returns one current memory of the project, or a global one, in full.
-// It returns ErrNotFound if neither has that id.
+// RecallID returns one current memory of the project, or a global one, in full,
+// followed by its files and which of them changed. It returns ErrNotFound if neither has that id.
 func (s *Service) RecallID(ctx context.Context, projectID, id int64) (string, error) {
 	if projectID <= 0 {
 		return "", errNoProject
@@ -377,7 +429,35 @@ func (s *Service) RecallID(ctx context.Context, projectID, id int64) (string, er
 	if err != nil {
 		return "", fmt.Errorf("recall #%d: %w", id, err)
 	}
-	return fullEntry(m), nil
+	files, stale := s.fileLine(m)
+	entry := fullEntry(m, stale)
+	// Only content that is mostly line breaks, which are indented, is cut here.
+	if r, room := []rune(entry), MaxRecallChars-utf8.RuneCountInString(files); len(r) > room {
+		entry = string(r[:room-2]) + "…\n"
+	}
+	return entry + files, nil
+}
+
+// stale reports whether any file of m changed since it was saved.
+func (s *Service) stale(m Memory) bool {
+	return s.root != "" && slices.ContainsFunc(m.Files, func(f File) bool { return changed(s.root, f) })
+}
+
+// fileLine returns the line listing the files of m, marking the changed ones,
+// and whether there is any such. It returns "" for a memory without files.
+func (s *Service) fileLine(m Memory) (string, bool) {
+	if len(m.Files) == 0 {
+		return "", false
+	}
+	names, stale := make([]string, len(m.Files)), false
+	for i, f := range m.Files {
+		names[i] = f.Path
+		if s.root != "" && changed(s.root, f) {
+			names[i] += " (changed)"
+			stale = true
+		}
+	}
+	return "    files: " + strings.Join(names, ", ") + "\n", stale
 }
 
 // Digest returns a header and one title per line, at most MaxDigestChars
@@ -426,7 +506,7 @@ func (s *Service) Digest(ctx context.Context, projectID int64) (string, error) {
 	var out strings.Builder
 	used := utf8.RuneCountInString(digestHeader)
 	for _, m := range slices.Concat(ordered, last) {
-		entry := titleEntry(m)
+		entry := titleEntry(m, s.stale(m))
 		n := utf8.RuneCountInString(entry)
 		if used+n > MaxDigestChars {
 			break
@@ -442,23 +522,27 @@ func (s *Service) Digest(ctx context.Context, projectID int64) (string, error) {
 
 // fullEntry indents continuation lines so that saved text cannot pass itself
 // off as another entry.
-func fullEntry(m Memory) string {
+func fullEntry(m Memory, stale bool) string {
 	content := strings.ReplaceAll(m.Content, "\r", "")
-	return fmt.Sprintf("#%d [%s] %s\n", m.ID, label(m), strings.ReplaceAll(content, "\n", "\n    "))
+	return fmt.Sprintf("#%d [%s] %s\n", m.ID, label(m, stale), strings.ReplaceAll(content, "\n", "\n    "))
 }
 
-func titleEntry(m Memory) string {
+func titleEntry(m Memory, stale bool) string {
 	title := strings.Join(strings.Fields(m.Content), " ")
 	if r := []rune(title); len(r) > titleChars {
 		title = string(r[:titleChars-1]) + "…"
 	}
-	return fmt.Sprintf("#%d [%s] %s\n", m.ID, label(m), title)
+	return fmt.Sprintf("#%d [%s] %s\n", m.ID, label(m, stale), title)
 }
 
 // label is what an entry shows in brackets.
-func label(m Memory) string {
+func label(m Memory, stale bool) string {
+	out := m.Kind
 	if m.Scope == ScopeGlobal {
-		return m.Kind + ", global"
+		out += ", global"
 	}
-	return m.Kind
+	if stale {
+		out += ", may be stale"
+	}
+	return out
 }

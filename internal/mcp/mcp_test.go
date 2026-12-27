@@ -121,6 +121,28 @@ func TestGlobalMemoriesReachEveryProject(t *testing.T) {
 	want(t, one, "recall", map[string]any{"query": "diffs"}, "no memories found")
 }
 
+func TestFiles(t *testing.T) {
+	isolate(t)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "a.go")
+	write := func(content string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("one")
+	s := connect(t, dir)
+	args := map[string]any{"text": "port is 80", "files": []string{"a.go"}}
+
+	want(t, s, "remember", args, "saved #1")
+	write("two")
+	want(t, s, "recall", map[string]any{"id": 1}, "#1 [fact, may be stale] port is 80\n    files: a.go (changed)\n")
+	want(t, s, "remember", args, "already saved as #1, files updated")
+	want(t, s, "recall", map[string]any{"id": 1}, "#1 [fact] port is 80\n    files: a.go\n")
+	wantError(t, s, "remember", map[string]any{"text": "x", "files": []string{"missing.go"}}, "missing.go")
+}
+
 func TestToolDefinitionsFitTheBudget(t *testing.T) {
 	isolate(t)
 	res, err := connect(t, t.TempDir()).ListTools(context.Background(), nil)

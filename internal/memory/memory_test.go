@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -24,9 +25,18 @@ type fakeStore struct {
 	superseded [][2]int64
 	sameIn     []int64
 
+	setFiles []fileUpdate
+	// globalSame makes SetFiles act as for a global entry.
+	globalSame bool
+
 	purged   []purge
 	purgeN   int
 	purgeErr error
+}
+
+type fileUpdate struct {
+	project, id int64
+	files       []File
 }
 
 type purge struct {
@@ -48,6 +58,11 @@ func (f *fakeStore) Replace(_ context.Context, m Memory, oldID int64) (int64, er
 func (f *fakeStore) Supersede(_ context.Context, _, oldID, newID int64) error {
 	f.superseded = append(f.superseded, [2]int64{oldID, newID})
 	return f.err
+}
+
+func (f *fakeStore) SetFiles(_ context.Context, projectID, id int64, files []File) (bool, error) {
+	f.setFiles = append(f.setFiles, fileUpdate{projectID, id, files})
+	return !f.globalSame, f.err
 }
 
 func (f *fakeStore) FindSame(_ context.Context, projectID int64, _, _ string) (int64, error) {
@@ -159,6 +174,68 @@ func TestRemember(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRememberFiles(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "sub", "a.go"), "abc")
+	in := Memory{ProjectID: 1, Content: "x", Files: []File{{Path: "a.go", Hash: "not this"}}}
+	want := []File{{"sub/a.go", "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"}}
+	service := func(store *fakeStore) *Service {
+		return NewService(store).WithFiles(root, filepath.Join(root, "sub"))
+	}
+
+	store := &fakeStore{}
+	saved, err := service(store).Remember(ctx, in, 0)
+	if err != nil || saved.FilesUpdated || len(store.added) != 1 || !slices.Equal(store.added[0].Files, want) {
+		t.Fatalf("new: saved = %+v, error = %v, added = %+v", saved, err, store.added)
+	}
+
+	store = &fakeStore{same: 7}
+	saved, err = service(store).Remember(ctx, in, 0)
+	if err != nil || !saved.FilesUpdated || len(store.setFiles) != 1 {
+		t.Fatalf("again: saved = %+v, error = %v, updates = %v", saved, err, store.setFiles)
+	}
+	if u := store.setFiles[0]; u.project != 1 || u.id != 7 || !slices.Equal(u.files, want) {
+		t.Errorf("again: update = %+v", u)
+	}
+	if got := saved.Report(0, ""); got != "already saved as #7, files updated" {
+		t.Errorf("report = %q", got)
+	}
+
+	store = &fakeStore{same: 7, globalSame: true}
+	if saved, err = service(store).Remember(ctx, in, 0); err != nil || saved.FilesUpdated {
+		t.Errorf("same as a global entry: saved = %+v, error = %v", saved, err)
+	}
+
+	store = &fakeStore{same: 7}
+	plain := Memory{ProjectID: 1, Content: "x"}
+	if _, err := service(store).Remember(ctx, plain, 0); err != nil || len(store.setFiles) != 0 {
+		t.Errorf("without files: error = %v, updates = %v", err, store.setFiles)
+	}
+
+	global, missing := in, in
+	global.Scope = ScopeGlobal
+	missing.Files = []File{{Path: "nope"}}
+	store = &fakeStore{same: 7}
+	for name, err := range map[string]error{
+		"global":  second(service(store).Remember(ctx, global, 0)),
+		"missing": second(service(store).Remember(ctx, missing, 0)),
+		"no root": second(NewService(store).Remember(ctx, in, 0)),
+		"bare":    second(NewService(store).WithFiles("", root).Remember(ctx, in, 0)),
+	} {
+		if err == nil {
+			t.Errorf("%s: no error", name)
+		}
+	}
+	if len(store.added) != 0 || len(store.setFiles) != 0 {
+		t.Errorf("after errors: added = %v, updates = %v", store.added, store.setFiles)
+	}
+}
+
+func second[T any](_ T, err error) error {
+	return err
 }
 
 func TestRememberPurges(t *testing.T) {
@@ -356,6 +433,68 @@ func TestRecallID(t *testing.T) {
 	boom := errors.New("boom")
 	if _, err := NewService(&fakeStore{err: boom}).RecallID(ctx, 1, 1); !errors.Is(err, boom) {
 		t.Errorf("store error: %v", err)
+	}
+}
+
+// staleEntry returns a root and an entry about two files in it, one of them
+// changed since.
+func staleEntry(t *testing.T, content string) (string, Memory) {
+	t.Helper()
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "a.go"), "a")
+	writeFile(t, filepath.Join(root, "b.go"), "b")
+	files, err := hashFiles(root, root, []string{"a.go", "b.go"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(root, "a.go"), "edited")
+	return root, Memory{ID: 2, ProjectID: 1, Kind: "decision", Content: content, Files: files}
+}
+
+func TestRecallMarksStale(t *testing.T) {
+	ctx := context.Background()
+	root, m := staleEntry(t, "port is 80")
+	store := &fakeStore{found: []Memory{m}, similar: []Memory{m}}
+	s := NewService(store).WithFiles(root, root)
+
+	got, err := s.Recall(ctx, 1, "port")
+	if want := "#2 [decision, may be stale] port is 80\n"; got != want || err != nil {
+		t.Errorf("recall = %q, %v", got, err)
+	}
+	got, err = s.RecallID(ctx, 1, 2)
+	if want := "#2 [decision, may be stale] port is 80\n    files: a.go (changed), b.go\n"; got != want || err != nil {
+		t.Errorf("recall by id = %q, %v", got, err)
+	}
+	saved, err := s.Remember(ctx, Memory{ProjectID: 1, Content: "port is 80 now"}, 0)
+	if want := "#2 [decision, may be stale] port is 80\n"; saved.Similar != want || err != nil {
+		t.Errorf("similar = %q, %v", saved.Similar, err)
+	}
+	// Without a root there is nothing to compare with.
+	got, err = NewService(store).RecallID(ctx, 1, 2)
+	if want := "#2 [decision] port is 80\n    files: a.go, b.go\n"; got != want || err != nil {
+		t.Errorf("without a root = %q, %v", got, err)
+	}
+}
+
+func TestRecallIDWithFilesKeepsTheBudget(t *testing.T) {
+	root, m := staleEntry(t, "a"+strings.Repeat("\n", 598)+"b")
+	got, err := NewService(&fakeStore{found: []Memory{m}}).WithFiles(root, root).RecallID(context.Background(), 1, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := utf8.RuneCountInString(got); n > MaxRecallChars {
+		t.Errorf("%d characters, limit %d", n, MaxRecallChars)
+	}
+	if !strings.HasSuffix(got, "…\n    files: a.go (changed), b.go\n") {
+		t.Errorf("ends with %q", got[len(got)-60:])
+	}
+}
+
+func TestDigestMarksStale(t *testing.T) {
+	root, m := staleEntry(t, "port is 80")
+	got, err := NewService(&fakeStore{found: []Memory{m}}).WithFiles(root, root).Digest(context.Background(), 1)
+	if want := digestHeader + "#2 [decision, may be stale] port is 80\n"; got != want || err != nil {
+		t.Errorf("digest = %q, %v", got, err)
 	}
 }
 

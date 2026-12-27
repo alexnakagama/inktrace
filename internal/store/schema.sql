@@ -30,6 +30,9 @@ CREATE TABLE IF NOT EXISTS memories (
     superseded_by INTEGER,
     -- Unix seconds. NULL while current, or if an older binary superseded it.
     superseded_at INTEGER,
+    -- SHA-256 of each entry of files, in the same order. files stays a list of
+    -- paths, which older binaries read.
+    file_hashes   TEXT NOT NULL DEFAULT '[]',
     CHECK ((scope = 'project') = (project_id IS NOT NULL))
 );
 

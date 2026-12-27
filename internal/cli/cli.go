@@ -18,7 +18,8 @@ import (
 const usage = `inktrace: shared memory for AI coding agents
 
 Usage:
-  inktrace remember [--kind decision|fact|preference|gotcha] [--global] [--supersedes ID] "text"
+  inktrace remember [--kind decision|fact|preference|gotcha] [--global] [--supersedes ID]
+                    [--file PATH]... "text"
   inktrace recall "words"
   inktrace recall --id ID
   inktrace forget ID
@@ -27,6 +28,9 @@ Usage:
   inktrace prune [--dry-run]    erase the superseded entries of all projects
   inktrace project link [--merge] OLD_PATH
       give this moved folder the memories saved at its old path
+
+--file names a file the memory is about, up to 5 times; recall and digest mark
+the memory "may be stale" once one of them changes.
 
 Memories belong to the project of the current directory. Those saved with
 --global show up in every project, and forget erases them for all. The database is
@@ -53,6 +57,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	var kind string
 	var global, dryRun, merge bool
 	var supersedes, id int64
+	var files []string
 	idFlag := func(target *int64) func(string) error {
 		return func(s string) (err error) {
 			*target, err = parseID(s)
@@ -64,6 +69,10 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		flags.StringVar(&kind, "kind", "", "")
 		flags.BoolVar(&global, "global", false, "")
 		flags.Func("supersedes", "", idFlag(&supersedes))
+		flags.Func("file", "", func(s string) error {
+			files = append(files, s)
+			return nil
+		})
 	case "recall":
 		flags.Func("id", "", idFlag(&id))
 	case "prune":
@@ -130,7 +139,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	case "project":
 		err = link(ctx, flags.Arg(0), merge, stdout)
 	default:
-		err = run(ctx, command, kind, strings.Join(flags.Args(), " "), global, supersedes, id, stdout, stderr)
+		err = run(ctx, command, kind, strings.Join(flags.Args(), " "), global, supersedes, id, files, stdout, stderr)
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "inktrace: %v\n", err)
@@ -178,7 +187,7 @@ func link(ctx context.Context, oldPath string, merge bool, stdout io.Writer) err
 	return err
 }
 
-func run(ctx context.Context, command, kind, text string, global bool, supersedes, id int64, stdout, stderr io.Writer) error {
+func run(ctx context.Context, command, kind, text string, global bool, supersedes, id int64, files []string, stdout, stderr io.Writer) error {
 	dir, err := os.Getwd()
 	if err != nil {
 		return err
@@ -204,7 +213,7 @@ func run(ctx context.Context, command, kind, text string, global bool, supersede
 	defer ws.Close()
 
 	if command == "remember" {
-		saved, err := ws.Remember(ctx, kind, text, global, supersedes)
+		saved, err := ws.Remember(ctx, kind, text, global, supersedes, files)
 		if err != nil {
 			return err
 		}

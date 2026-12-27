@@ -1,3 +1,4 @@
+Status: done 2026-12-26
 # Stale marking
 
 **Goal:** a memory can name the files it is about. When one of them changes, recall and the digest show it as `[decision, may be stale]`.

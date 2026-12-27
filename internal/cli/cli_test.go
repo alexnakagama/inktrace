@@ -153,6 +153,31 @@ func TestSupersedes(t *testing.T) {
 	}
 }
 
+func TestFiles(t *testing.T) {
+	isolate(t)
+	dir := t.TempDir()
+	write := func(name, content string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("a.go", "one")
+	write("b.go", "two")
+
+	if code, out, errOut := runIn(t, dir, "remember", "--file", "a.go", "--file", "b.go", "port is 80"); code != exitOK || out != "saved #1\n" {
+		t.Fatalf("remember: %d %q %q", code, out, errOut)
+	}
+	write("a.go", "changed")
+	const want = "#1 [fact, may be stale] port is 80\n    files: a.go (changed), b.go\n"
+	if code, out, errOut := runIn(t, dir, "recall", "--id", "1"); code != exitOK || out != want {
+		t.Errorf("recall: %d %q %q, want %q", code, out, errOut, want)
+	}
+	if code, out, errOut := runIn(t, dir, "remember", "--global", "--file", "a.go", "everywhere"); code != exitError || out != "" || errOut == "" {
+		t.Errorf("global with a file: %d %q %q", code, out, errOut)
+	}
+}
+
 func TestDigest(t *testing.T) {
 	isolate(t)
 	mine, other := t.TempDir(), t.TempDir()

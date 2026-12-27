@@ -5,7 +5,8 @@ learn about a project.
 
 **Status:** early. The CLI and the MCP server (`inktrace mcp`) offer `remember`,
 `recall` and `forget` for the current project, with superseding and similar-entry
-warnings. A memory saved as global (`--global` in the CLI, `global: true` in MCP)
+warnings. A memory can name the files it is about (`--file PATH` in the CLI,
+`files` in MCP) and is marked "may be stale" once one of them changes. A memory saved as global (`--global` in the CLI, `global: true` in MCP)
 shows up in every project, and `forget` erases it for all of them.
 `inktrace digest` prints the session-start digest for a hook.
 Superseded entries are erased 180 days later, on a save; `inktrace prune` erases

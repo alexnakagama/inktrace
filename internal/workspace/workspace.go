@@ -32,7 +32,7 @@ func Open(ctx context.Context, dir string) (*Workspace, error) {
 		db.Close()
 		return nil, err
 	}
-	return &Workspace{db: db, service: memory.NewService(db), project: id}, nil
+	return &Workspace{db: db, service: newService(db, aliases, dir), project: id}, nil
 }
 
 // Digest returns the digest of the project of dir; see memory.Service.Digest.
@@ -49,7 +49,7 @@ func Digest(ctx context.Context, dir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return memory.NewService(db).Digest(ctx, id)
+	return newService(db, aliases, dir).Digest(ctx, id)
 }
 
 // Prune erases the superseded entries of every project, or only counts them on
@@ -80,6 +80,12 @@ func LinkProject(ctx context.Context, dir, oldPath string, merge bool) (int, err
 	return db.LinkProject(ctx, oldPath, aliases, merge)
 }
 
+// newService returns the core for the project of dir, which names files
+// relative to it.
+func newService(db *store.DB, aliases []project.Alias, dir string) *memory.Service {
+	return memory.NewService(db).WithFiles(project.Root(aliases), dir)
+}
+
 // openDatabase returns the open database and the aliases of dir's project.
 func openDatabase(ctx context.Context, dir string) (*store.DB, []project.Alias, error) {
 	aliases, err := project.Detect(ctx, dir)
@@ -102,11 +108,15 @@ func openStore(ctx context.Context) (*store.DB, error) {
 }
 
 // Remember saves a memory of the project, or a global one; see
-// memory.Service.Remember.
-func (w *Workspace) Remember(ctx context.Context, kind, text string, global bool, supersedes int64) (memory.Saved, error) {
+// memory.Service.Remember. files are the paths of the files it is about, relative
+// to the directory the Workspace was opened in.
+func (w *Workspace) Remember(ctx context.Context, kind, text string, global bool, supersedes int64, files []string) (memory.Saved, error) {
 	m := memory.Memory{ProjectID: w.project, Kind: kind, Content: text}
 	if global {
 		m.Scope = memory.ScopeGlobal
+	}
+	for _, f := range files {
+		m.Files = append(m.Files, memory.File{Path: f})
 	}
 	return w.service.Remember(ctx, m, supersedes)
 }

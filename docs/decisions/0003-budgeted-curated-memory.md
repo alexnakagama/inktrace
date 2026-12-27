@@ -100,7 +100,18 @@ Estimates assume about 4 characters per token.
 - `remember` rejects long entries, ignores exact duplicates, and returns similar
   entries so the agent can supersede one.
 - Superseded entries leave the digest and search at once.
-- Entries whose files changed since their commit are marked "may be stale".
+- Entries whose files changed since they were saved are marked "may be stale".
+  The agent names the files; nothing is guessed from the text.
+
+**Amended 2026-12-26:** the check compares a SHA-256 of each file, taken at save,
+not the commit. A commit check marks files that had uncommitted edits at save as
+stale from the start (tested), and needs git. Limits of the hash:
+
+- Any edit marks the entry, even an unrelated one.
+- It reads the current working tree, so another branch can show the mark.
+- At most 5 files per memory, regular files inside the project of at most 1 MiB,
+  and paths of at most 200 characters. Global memories have none, since a path
+  means nothing in another project.
 
 ### Disk budget
 

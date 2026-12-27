@@ -40,7 +40,7 @@ func TestWorkspaceIsBoundToItsProject(t *testing.T) {
 	ctx := context.Background()
 	mine, other := open(t, t.TempDir()), open(t, t.TempDir())
 
-	saved, err := mine.Remember(ctx, "gotcha", "token lives in vault", false, 0)
+	saved, err := mine.Remember(ctx, "gotcha", "token lives in vault", false, 0, nil)
 	if err != nil {
 		t.Fatalf("remember: %v", err)
 	}
@@ -64,7 +64,7 @@ func TestGlobalMemoriesReachEveryProject(t *testing.T) {
 	ctx := context.Background()
 	one, two := t.TempDir(), t.TempDir()
 
-	saved, err := open(t, one).Remember(ctx, "preference", "small diffs", true, 0)
+	saved, err := open(t, one).Remember(ctx, "preference", "small diffs", true, 0, nil)
 	if err != nil {
 		t.Fatalf("remember: %v", err)
 	}
@@ -119,7 +119,7 @@ func TestLinkProject(t *testing.T) {
 	if out, err := exec.Command("git", "init", "-q", before).CombinedOutput(); err != nil {
 		t.Fatalf("git init: %v: %s", err, out)
 	}
-	if _, err := open(t, before).Remember(ctx, "gotcha", "token lives in vault", false, 0); err != nil {
+	if _, err := open(t, before).Remember(ctx, "gotcha", "token lives in vault", false, 0, nil); err != nil {
 		t.Fatalf("remember: %v", err)
 	}
 	if err := os.Rename(before, after); err != nil {
@@ -135,6 +135,70 @@ func TestLinkProject(t *testing.T) {
 	}
 	if got, err := Digest(ctx, after); err != nil || !strings.HasSuffix(got, "\n"+want) {
 		t.Errorf("digest: %q, %v, want it to end with %q", got, err, want)
+	}
+}
+
+func TestStaleMark(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		git  bool
+		// sub is the folder the memory is saved from, and path the file seen
+		// from there.
+		sub, path string
+	}{
+		{"root of a repository", true, "", "sub/a.go"},
+		{"subfolder of a repository", true, "sub", "a.go"},
+		{"outside git", false, "", "sub/a.go"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			root := filepath.Join(isolate(t), "p")
+			ctx := context.Background()
+			file := filepath.Join(root, "sub", "a.go")
+			if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			write := func(content string) {
+				t.Helper()
+				if err := os.WriteFile(file, []byte(content), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			write("old")
+			if tt.git {
+				if out, err := exec.Command("git", "init", "-q", root).CombinedOutput(); err != nil {
+					t.Fatalf("git init: %v: %s", err, out)
+				}
+			}
+			dir := filepath.Join(root, tt.sub)
+			w := open(t, dir)
+			save := func() memory.Saved {
+				t.Helper()
+				saved, err := w.Remember(ctx, "decision", "port is 80", false, 0, []string{tt.path})
+				if err != nil {
+					t.Fatalf("remember: %v", err)
+				}
+				return saved
+			}
+			check := func(label string) {
+				t.Helper()
+				want := "#1 [" + label + "] port is 80\n"
+				if got, err := w.Recall(ctx, "port"); err != nil || got != want {
+					t.Errorf("recall: %q, %v, want %q", got, err, want)
+				}
+				if got, err := Digest(ctx, dir); err != nil || !strings.HasSuffix(got, "\n"+want) {
+					t.Errorf("digest: %q, %v, want it to end with %q", got, err, want)
+				}
+			}
+
+			save()
+			check("decision")
+			write("new")
+			check("decision, may be stale")
+			if saved := save(); !saved.FilesUpdated {
+				t.Errorf("saved again: %+v", saved)
+			}
+			check("decision")
+		})
 	}
 }
 
