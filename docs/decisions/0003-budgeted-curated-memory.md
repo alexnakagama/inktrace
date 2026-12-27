@@ -161,17 +161,14 @@ belongs in the first usable release, not later.
 
 ## Unverified
 
-- That both agents' session-start hooks deliver the digest as expected. Codex
-  [documents these hooks](https://developers.openai.com/codex/hooks). For Claude
-  Code, [issue reports](https://claudeissues.com/issue/94358-hook-additionalcontext-is-silently-truncated-at-10-000-characters-discarding-inj)
-  mention a 10,000-character limit, well above our digest.
 - Whether a 2,000-character digest is the right size. Log digest and recall sizes,
   then compare after two weeks of real use.
 
 Verified since (2026-12-26, `claude -p` and `codex exec`; see
 [architecture](../architecture.md#agents)): an MCP server started by Codex can
 write to the database folder, and each session gets its own server in its
-project's folder.
+project's folder. Both agents' session-start hooks also deliver the digest of a
+new session.
 
 ## Follow-ups
 

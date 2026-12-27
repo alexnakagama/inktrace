@@ -23,15 +23,7 @@ type Workspace struct {
 // Open opens the database named by INKTRACE_DB, or the default one, for the
 // project of dir. The caller must Close the Workspace.
 func Open(ctx context.Context, dir string) (*Workspace, error) {
-	aliases, err := project.Detect(ctx, dir)
-	if err != nil {
-		return nil, err
-	}
-	path, err := databasePath()
-	if err != nil {
-		return nil, err
-	}
-	db, err := store.Open(ctx, path)
+	db, aliases, err := openDatabase(ctx, dir)
 	if err != nil {
 		return nil, err
 	}
@@ -41,6 +33,40 @@ func Open(ctx context.Context, dir string) (*Workspace, error) {
 		return nil, err
 	}
 	return &Workspace{db: db, service: memory.NewService(db), project: id}, nil
+}
+
+// Digest returns the digest of the project of dir; see memory.Service.Digest.
+// It is empty for an unknown project, which is not recorded: a session-start
+// hook runs in every folder that gets opened.
+func Digest(ctx context.Context, dir string) (string, error) {
+	db, aliases, err := openDatabase(ctx, dir)
+	if err != nil {
+		return "", err
+	}
+	defer db.Close()
+
+	id, err := db.FindProject(ctx, aliases)
+	if err != nil || id == 0 {
+		return "", err
+	}
+	return memory.NewService(db).Digest(ctx, id)
+}
+
+// openDatabase returns the open database and the aliases of dir's project.
+func openDatabase(ctx context.Context, dir string) (*store.DB, []project.Alias, error) {
+	aliases, err := project.Detect(ctx, dir)
+	if err != nil {
+		return nil, nil, err
+	}
+	path, err := databasePath()
+	if err != nil {
+		return nil, nil, err
+	}
+	db, err := store.Open(ctx, path)
+	if err != nil {
+		return nil, nil, err
+	}
+	return db, aliases, nil
 }
 
 // Remember saves a memory of the project; see memory.Service.Remember.

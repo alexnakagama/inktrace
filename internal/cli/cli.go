@@ -22,6 +22,7 @@ Usage:
   inktrace recall "words"
   inktrace forget ID
   inktrace mcp    serve these three to agents, over stdin and stdout
+  inktrace digest    print a short list of memories, for a session-start hook
 
 Memories belong to the project of the current directory. The database is
 ~/.local/share/inktrace/inktrace.db, or the file named by INKTRACE_DB.
@@ -53,7 +54,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			supersedes, err = parseID(s)
 			return err
 		})
-	case "recall", "forget", "mcp":
+	case "recall", "forget", "mcp", "digest":
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, usage)
 		return exitOK
@@ -71,9 +72,9 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	var forget int64
 	switch {
-	case command == "mcp":
+	case command == "mcp" || command == "digest":
 		if flags.NArg() != 0 {
-			fmt.Fprintf(stderr, "inktrace: mcp takes no arguments\n\n%s", usage)
+			fmt.Fprintf(stderr, "inktrace: %s takes no arguments\n\n%s", command, usage)
 			return exitUsage
 		}
 	case command == "forget":
@@ -116,6 +117,15 @@ func run(ctx context.Context, command, kind, text string, supersedes, forget int
 	// database at each tool call.
 	if command == "mcp" {
 		return mcp.Serve(ctx, dir)
+	}
+	// Unlike the commands below, digest must not record the project.
+	if command == "digest" {
+		digest, err := workspace.Digest(ctx, dir)
+		if err != nil {
+			return err
+		}
+		_, err = io.WriteString(stdout, digest)
+		return err
 	}
 	ws, err := workspace.Open(ctx, dir)
 	if err != nil {

@@ -8,10 +8,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/alexnakagama/inktrace/internal/memory"
+	"github.com/alexnakagama/inktrace/internal/project"
 )
 
 func openTest(t *testing.T, path string) *DB {
@@ -441,5 +443,99 @@ func TestConcurrentProcesses(t *testing.T) {
 	}
 	if n != writers*writes {
 		t.Fatalf("%d memories, want %d", n, writers*writes)
+	}
+}
+
+func TestRecent(t *testing.T) {
+	ctx := context.Background()
+	db := openTest(t, filepath.Join(t.TempDir(), "db"))
+	mine, other := addProject(t, db), addProject(t, db)
+	add := func(project int64, uid, kind string) int64 {
+		t.Helper()
+		m := newMemory(project, uid, "entry "+uid)
+		m.Kind = kind
+		id, err := db.Add(ctx, m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	old := add(mine, "u1", "decision")
+	fact := add(mine, "u2", memory.KindFact)
+	decision := add(mine, "u3", "decision")
+	add(other, "u4", "decision")
+	if _, err := db.db.Exec(`UPDATE memories SET superseded_by = ? WHERE id = ?`, decision, old); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name  string
+		kinds []string
+		limit int
+		want  []int64
+	}{
+		{"all kinds", nil, 10, []int64{decision, fact}},
+		{"one kind", []string{memory.KindFact}, 10, []int64{fact}},
+		{"two kinds", []string{memory.KindFact, "decision"}, 10, []int64{decision, fact}},
+		{"limit", nil, 1, []int64{decision}},
+		{"no limit left", nil, 0, nil},
+	} {
+		found, err := db.Recent(ctx, mine, tc.kinds, tc.limit)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		var ids []int64
+		for _, m := range found {
+			ids = append(ids, m.ID)
+		}
+		if !slices.Equal(ids, tc.want) {
+			t.Errorf("%s: ids = %v, want %v", tc.name, ids, tc.want)
+		}
+	}
+}
+
+func TestFindProject(t *testing.T) {
+	ctx := context.Background()
+	db := openTest(t, filepath.Join(t.TempDir(), "db"))
+	path := project.Alias{Kind: project.KindPath, Value: "/a"}
+	origin := project.Alias{Kind: project.KindOrigin, Value: "host/a"}
+	rows := func() (n int) {
+		t.Helper()
+		err := db.db.QueryRow(`SELECT (SELECT count(*) FROM projects) +
+			(SELECT count(*) FROM project_aliases)`).Scan(&n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+
+	if id, err := db.FindProject(ctx, []project.Alias{path}); id != 0 || err != nil || rows() != 0 {
+		t.Fatalf("unknown: id %d, err %v, rows %d", id, err, rows())
+	}
+	first, err := db.ResolveProject(ctx, []project.Alias{path, origin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := db.ResolveProject(ctx, []project.Alias{{Kind: project.KindPath, Value: "/b"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := rows()
+
+	gitDir := project.Alias{Kind: project.KindGitDir, Value: "/new/.git"}
+	if id, err := db.FindProject(ctx, []project.Alias{gitDir, origin}); id != first || err != nil {
+		t.Errorf("known: id %d, err %v, want %d", id, err, first)
+	}
+	for name, aliases := range map[string][]project.Alias{
+		"two projects": {path, {Kind: project.KindPath, Value: "/b"}},
+		"other origin": {path, {Kind: project.KindOrigin, Value: "host/b"}},
+		"none":         nil,
+	} {
+		if id, err := db.FindProject(ctx, aliases); err == nil {
+			t.Errorf("%s: id %d, want error (projects %d, %d)", name, id, first, second)
+		}
+	}
+	if after := rows(); after != before {
+		t.Errorf("rows went from %d to %d", before, after)
 	}
 }

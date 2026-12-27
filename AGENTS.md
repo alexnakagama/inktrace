@@ -5,8 +5,8 @@ learn about a project.
 
 **Status:** early. The CLI and the MCP server (`inktrace mcp`) offer `remember`,
 `recall` and `forget` for the current project, with superseding and similar-entry
-warnings. The session-start digest and global memories are planned, not
-implemented.
+warnings. `inktrace digest` prints the session-start digest for a hook. Global
+memories are planned, not implemented.
 
 ## Stack
 
@@ -48,6 +48,34 @@ agent in per-run settings.
 For `codex exec`, the tests also set `default_tools_approval_mode = "approve"`
 under `[mcp_servers.inktrace]` in Codex's config; it was not tried without it.
 It lets Codex call every tool, `forget` included, without asking.
+
+### Session-start digest
+
+`inktrace digest` prints up to 2,000 characters of the project's memories, and
+nothing for a project with none. To run it at session start, add this to
+`~/.claude/settings.json` (Claude Code) and to `~/.codex/hooks.json` (Codex),
+merging it with any hooks already there:
+
+```json
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|clear|compact",
+        "hooks": [
+          { "type": "command", "command": "inktrace digest", "timeout": 10 }
+        ]
+      }
+    ]
+  }
+}
+```
+
+Codex skips a new or changed hook until you trust it: run `/hooks` in Codex
+after adding it. Until then the digest is missing without an error.
+
+These two files have not been tried as written, nor has `/hooks`: the tests
+passed the hook in per-run settings and bypassed Codex's trust check.
 
 ## Hard rules
 

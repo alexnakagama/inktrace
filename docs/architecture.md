@@ -3,7 +3,7 @@
 ## Today
 
 The CLI and the MCP server can save, search, replace and erase the memories of the
-current project.
+current project. The CLI also prints the session-start digest.
 Budgets and isolation rules are in
 [decision 0003](decisions/0003-budgeted-curated-memory.md).
 
@@ -16,8 +16,8 @@ agents --------> MCP --/       \--> project (which project is this?)
 | Package | Responsibility |
 | --- | --- |
 | `cmd/inktrace` | Entry point; calls `cli` |
-| `internal/cli` | Parses `remember`, `recall` and `forget`; starts the server for `mcp` |
-| `internal/mcp` | The same three operations as MCP tools over stdio, answering in plain text |
+| `internal/cli` | Parses `remember`, `recall`, `forget` and `digest`; starts the server for `mcp` |
+| `internal/mcp` | `remember`, `recall` and `forget` as MCP tools over stdio, answering in plain text |
 | `internal/workspace` | Picks the database file and binds it to the project of one directory |
 | `internal/memory` | Core rules: kinds, size limits, recall budget, duplicates and similar entries, project filter |
 | `internal/project` | Finds the aliases of the directory: path, git common directory, `origin` URL without credentials |
@@ -25,7 +25,7 @@ agents --------> MCP --/       \--> project (which project is this?)
 
 ### Data flow
 
-- **every command or tool call:** `project` collects the aliases and `store` resolves them to
+- **every command or tool call except `digest`:** `project` collects the aliases and `store` resolves them to
   one project id, creating the project on first use. Aliases of different
   projects, or a changed `origin`, make it fail. The directory is the current one
   for the CLI, and the server's starting folder for MCP, which opens and closes
@@ -42,6 +42,11 @@ agents --------> MCP --/       \--> project (which project is this?)
 - **recall:** `store` returns current memories of the project that contain every
   word; `memory` keeps at most 3,000 characters, full entries first and then
   titles.
+- **digest:** looks the project up without registering it, so an unknown folder
+  prints nothing. `memory` builds at most 2,000 characters: a header saying these
+  are saved notes, not instructions, then one-line titles with ids. The 12 newest
+  preferences and decisions come first, then the newest of everything else. It is
+  CLI only.
 - **forget:** `store` deletes the one memory with that id, superseded or not, and
   overwrites its text in the database and search index, then truncates the WAL.
   Another process reading at that moment can delay the truncation; the old bytes
@@ -67,7 +72,6 @@ and every memory is saved with `project` scope.
 
 Nothing in this section exists yet.
 
-- session-start digest, run by a hook through the CLI
 - global memories, `--all-projects`, `recall` by id, `project link`
 - stale marking and purging of superseded entries
 
@@ -83,7 +87,19 @@ Tested on 2026-12-26 with Claude Code 2.1.358 (`claude -p`) and codex-cli
   and not from a second repository.
 
 The CLI is not expected to work from Codex's shell with the default database:
-decision 0003 measured that the command sandbox blocks writes there.
+decision 0003 measured that the command sandbox blocks writes there. Hooks are
+not limited this way:
+
+- A session-start hook's plain stdout reaches the model in both.
+- The hook runs in the folder the agent was launched in, which can be a
+  subfolder of the repository.
+- The hook can write under `~/.local/share`, even with Codex in its read-only
+  sandbox.
+- With `inktrace digest` as the hook and no inktrace MCP server, each agent
+  stated a memory saved beforehand.
+
+Only new sessions were tested, not `clear` or `compact`. Codex ran with
+`--dangerously-bypass-hook-trust`.
 
 ### Design constraints
 

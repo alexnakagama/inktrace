@@ -313,8 +313,7 @@ func (d *DB) match(ctx context.Context, projectID int64, expression string, limi
 		return nil, nil
 	}
 	rows, err := d.db.QueryContext(ctx, `
-		SELECT m.id, m.uid, m.scope, m.project_id, m.kind, m.content,
-		       m.agent, m.session, m."commit", m.files, m.created_at
+		SELECT `+memoryColumns+`
 		FROM memories_fts
 		JOIN memories m ON m.id = memories_fts.rowid
 		WHERE memories_fts MATCH ? AND m.project_id = ? AND m.superseded_by IS NULL
@@ -323,6 +322,45 @@ func (d *DB) match(ctx context.Context, projectID int64, expression string, limi
 	if err != nil {
 		return nil, err
 	}
+	return scanMemories(rows)
+}
+
+// Recent returns up to limit current memories of one project, newest first.
+// Empty kinds means every kind.
+func (d *DB) Recent(ctx context.Context, projectID int64, kinds []string, limit int) ([]memory.Memory, error) {
+	if limit <= 0 {
+		return nil, nil
+	}
+	filter := ""
+	args := []any{projectID}
+	if len(kinds) > 0 {
+		filter = "AND m.kind IN (?" + strings.Repeat(", ?", len(kinds)-1) + ")"
+		for _, k := range kinds {
+			args = append(args, k)
+		}
+	}
+	rows, err := d.db.QueryContext(ctx, `
+		SELECT `+memoryColumns+`
+		FROM memories m
+		WHERE m.project_id = ? AND m.superseded_by IS NULL `+filter+`
+		ORDER BY m.id DESC
+		LIMIT ?`, append(args, limit)...)
+	if err != nil {
+		return nil, fmt.Errorf("recent memories: %w", err)
+	}
+	found, err := scanMemories(rows)
+	if err != nil {
+		return nil, fmt.Errorf("recent memories: %w", err)
+	}
+	return found, nil
+}
+
+// memoryColumns are the columns scanMemories reads, from a table named m.
+const memoryColumns = `m.id, m.uid, m.scope, m.project_id, m.kind, m.content,
+	m.agent, m.session, m."commit", m.files, m.created_at`
+
+// scanMemories reads every row and closes rows.
+func scanMemories(rows *sql.Rows) ([]memory.Memory, error) {
 	defer rows.Close()
 
 	var found []memory.Memory

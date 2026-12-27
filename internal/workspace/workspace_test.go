@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"os"
 	"path/filepath"
@@ -53,6 +54,24 @@ func TestWorkspaceIsBoundToItsProject(t *testing.T) {
 	}
 	if err := mine.Forget(ctx, saved.ID); err != nil {
 		t.Errorf("forget: %v", err)
+	}
+}
+
+func TestDigestDoesNotRecordTheProject(t *testing.T) {
+	root := isolate(t)
+	ctx := context.Background()
+	if got, err := Digest(ctx, t.TempDir()); err != nil || got != "" {
+		t.Fatalf("digest of an unknown folder: %q, %v", got, err)
+	}
+
+	db, err := sql.Open("sqlite", filepath.Join(root, "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var projects int
+	if err := db.QueryRow(`SELECT count(*) FROM projects`).Scan(&projects); err != nil || projects != 0 {
+		t.Errorf("projects: %d, %v, want 0", projects, err)
 	}
 }
 

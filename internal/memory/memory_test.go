@@ -41,6 +41,17 @@ func (f *fakeStore) Similar(context.Context, int64, string, int) ([]Memory, erro
 	return f.similar, f.err
 }
 
+// Recent expects found to be newest first.
+func (f *fakeStore) Recent(_ context.Context, _ int64, kinds []string, limit int) ([]Memory, error) {
+	var out []Memory
+	for _, m := range f.found {
+		if (len(kinds) == 0 || slices.Contains(kinds, m.Kind)) && len(out) < limit {
+			out = append(out, m)
+		}
+	}
+	return out, f.err
+}
+
 func (f *fakeStore) Add(_ context.Context, m Memory) (int64, error) {
 	f.added = append(f.added, m)
 	return int64(len(f.added)), f.err
@@ -262,5 +273,63 @@ func TestSavedReport(t *testing.T) {
 		if got := tt.saved.Report(tt.supersedes, "do this"); got != tt.want {
 			t.Errorf("%s: %q, want %q", tt.name, got, tt.want)
 		}
+	}
+}
+
+func TestDigest(t *testing.T) {
+	ctx := context.Background()
+	store := &fakeStore{found: []Memory{
+		{ID: 4, ProjectID: 1, Kind: KindFact, Content: "new\nfact"},
+		{ID: 3, ProjectID: 2, Kind: "decision", Content: "secret"},
+		{ID: 2, ProjectID: 1, Kind: "gotcha", Content: "gotcha"},
+		{ID: 1, ProjectID: 1, Kind: "decision", Content: "old decision"},
+	}}
+	got, err := NewService(store).Digest(ctx, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := digestHeader + "#1 [decision] old decision\n#4 [fact] new fact\n#2 [gotcha] gotcha\n"
+	if got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+func TestDigestBudget(t *testing.T) {
+	store := &fakeStore{}
+	// Newer gotchas must still appear after more old decisions than go first.
+	store.found = append(store.found, Memory{ID: 1000, ProjectID: 1, Kind: "gotcha", Content: "new gotcha"})
+	for i := range 100 {
+		store.found = append(store.found, Memory{
+			ID: int64(100 - i), ProjectID: 1, Kind: "decision", Content: strings.Repeat("é", 600),
+		})
+	}
+	got, err := NewService(store).Digest(context.Background(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := utf8.RuneCountInString(got); n > MaxDigestChars {
+		t.Fatalf("%d characters, limit %d", n, MaxDigestChars)
+	}
+	if n := utf8.RuneCountInString(got); n <= MaxDigestChars-100 {
+		t.Fatalf("only %d characters used", n)
+	}
+	// Twelve decisions fill less than the budget, so the gotcha follows them.
+	lines := strings.Split(strings.TrimSuffix(got, "\n"), "\n")
+	if len(lines) < digestFirst+2 || !strings.HasPrefix(lines[digestFirst+1], "#1000 ") {
+		t.Fatalf("gotcha not after the first %d entries:\n%s", digestFirst, got)
+	}
+}
+
+func TestDigestEmptyAndErrors(t *testing.T) {
+	ctx := context.Background()
+	if got, err := NewService(&fakeStore{}).Digest(ctx, 1); got != "" || err != nil {
+		t.Errorf("no memories: got %q, %v", got, err)
+	}
+	if _, err := NewService(&fakeStore{}).Digest(ctx, 0); err == nil {
+		t.Error("no project: want error")
+	}
+	boom := errors.New("boom")
+	if _, err := NewService(&fakeStore{err: boom}).Digest(ctx, 1); !errors.Is(err, boom) {
+		t.Errorf("error = %v", err)
 	}
 }

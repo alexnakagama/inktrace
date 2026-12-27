@@ -1,3 +1,5 @@
+Status: done 2026-12-26
+
 # Session-start digest: `inktrace digest`
 
 **Goal:** a session-start hook gives Claude Code and Codex a short list of the project's memories, without the agent having to ask.

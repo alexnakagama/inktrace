@@ -101,6 +101,35 @@ func TestSupersedes(t *testing.T) {
 	}
 }
 
+func TestDigest(t *testing.T) {
+	isolate(t)
+	mine, other := t.TempDir(), t.TempDir()
+	for _, step := range []struct {
+		dir  string
+		args []string
+	}{
+		{mine, []string{"remember", "the server port is 80"}},
+		{mine, []string{"remember", "--supersedes", "1", "the server port is 8080"}},
+		{other, []string{"remember", "token of the other project"}},
+	} {
+		if code, _, errOut := runIn(t, step.dir, step.args...); code != exitOK {
+			t.Fatalf("%q: %d %q", step.args, code, errOut)
+		}
+	}
+
+	code, out, errOut := runIn(t, mine, "digest")
+	header, entries, _ := strings.Cut(out, "\n")
+	if code != exitOK || errOut != "" || !strings.HasPrefix(header, "inktrace: ") {
+		t.Fatalf("digest: %d %q %q", code, out, errOut)
+	}
+	if want := "#2 [fact] the server port is 8080\n"; entries != want {
+		t.Errorf("entries: %q, want %q", entries, want)
+	}
+	if code, out, errOut := runIn(t, t.TempDir(), "digest"); code != exitOK || out != "" || errOut != "" {
+		t.Errorf("unknown folder: %d %q %q", code, out, errOut)
+	}
+}
+
 func TestErrors(t *testing.T) {
 	root := isolate(t)
 	for _, tt := range []struct {
@@ -111,6 +140,8 @@ func TestErrors(t *testing.T) {
 		{[]string{"prune"}, exitUsage},
 		{[]string{"mcp", "here"}, exitUsage},
 		{[]string{"mcp", "--kind", "fact"}, exitUsage},
+		{[]string{"digest", "here"}, exitUsage},
+		{[]string{"digest", "--kind", "fact"}, exitUsage},
 		{[]string{"forget"}, exitUsage},
 		{[]string{"forget", "1", "2"}, exitUsage},
 		{[]string{"forget", "one"}, exitUsage},
