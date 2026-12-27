@@ -15,7 +15,27 @@ It is early software.
 
 ## Install
 
-With Go (1.27.5, or an older Go that can download that toolchain):
+On Linux or macOS (amd64 or arm64), without Go:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/alexnakagama/inktrace/master/install.sh | sh
+```
+
+[install.sh](install.sh) downloads the latest release, checks its checksum and
+puts the binary in `~/.local/bin`. It does not use `sudo` or edit your shell's
+files; if that folder is not on your `PATH`, it prints the line to add. Run it
+again to update. To choose the folder or the release:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/alexnakagama/inktrace/master/install.sh |
+  INKTRACE_INSTALL_DIR="$HOME/bin" INKTRACE_VERSION=v0.1.1 sh
+```
+
+`inktrace version` prints the version you are running.
+
+### With Go
+
+With Go 1.27.5, or an older Go that can download that toolchain:
 
 ```sh
 go install github.com/alexnakagama/inktrace/cmd/inktrace@latest
@@ -24,7 +44,7 @@ go install github.com/alexnakagama/inktrace/cmd/inktrace@latest
 The binary goes to `$(go env GOPATH)/bin`, or `GOBIN` if set. That folder must be
 on your `PATH`.
 
-### From a release archive
+### From a release archive, by hand
 
 There are archives for Linux and macOS, on amd64 and arm64. Pick yours, then
 download it with the checksums and check it before unpacking:
@@ -48,9 +68,7 @@ mv inktrace-release/inktrace ~/.local/bin/
 ```
 
 The macOS binaries are not signed, so Gatekeeper may block one downloaded with a
-browser. `go install` avoids this.
-
-`inktrace version` prints the version you are running.
+browser. The install script and `go install` normally avoid this.
 
 ## Connect your agents
 

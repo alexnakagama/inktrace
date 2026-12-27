@@ -135,6 +135,10 @@ number to edit. A dirty tree adds `+dirty`.
    scratch file.
 5. Publish the draft.
 
+CI also runs `install.sh`, which installs the latest published release, on Linux
+(amd64 and arm64) and macOS. A new release is first covered by the next CI run
+after it is published.
+
 Never move a pushed tag: the Go module proxy caches it. Fix a mistake with a new
 patch version.
 

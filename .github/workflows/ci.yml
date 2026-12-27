@@ -21,3 +21,24 @@ jobs:
         with:
           go-version-file: go.mod
       - run: make verify
+
+  # Runs install.sh against the latest published release, not this commit's code.
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      INKTRACE_DB: ${{ github.workspace }}/scratch.db
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install, then install again over it
+        run: |
+          cat install.sh | sh
+          cat install.sh | sh
+      - name: Use the installed binary
+        run: |
+          "$HOME/.local/bin/inktrace" version
+          "$HOME/.local/bin/inktrace" remember "install smoke test"
+          "$HOME/.local/bin/inktrace" recall "smoke" | grep "install smoke test"
