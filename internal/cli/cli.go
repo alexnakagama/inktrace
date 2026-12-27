@@ -20,6 +20,7 @@ const usage = `inktrace: shared memory for AI coding agents
 Usage:
   inktrace remember [--kind decision|fact|preference|gotcha] [--global] [--supersedes ID] "text"
   inktrace recall "words"
+  inktrace recall --id ID
   inktrace forget ID
   inktrace mcp    serve these three to agents, over stdin and stdout
   inktrace digest    print a short list of memories, for a session-start hook
@@ -48,16 +49,21 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	flags.SetOutput(io.Discard)
 	var kind string
 	var global bool
-	var supersedes int64
+	var supersedes, id int64
+	idFlag := func(target *int64) func(string) error {
+		return func(s string) (err error) {
+			*target, err = parseID(s)
+			return err
+		}
+	}
 	switch command {
 	case "remember":
 		flags.StringVar(&kind, "kind", "", "")
 		flags.BoolVar(&global, "global", false, "")
-		flags.Func("supersedes", "", func(s string) (err error) {
-			supersedes, err = parseID(s)
-			return err
-		})
-	case "recall", "forget", "mcp", "digest":
+		flags.Func("supersedes", "", idFlag(&supersedes))
+	case "recall":
+		flags.Func("id", "", idFlag(&id))
+	case "forget", "mcp", "digest":
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, usage)
 		return exitOK
@@ -73,7 +79,6 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "inktrace: %v\n\n%s", err, usage)
 		return exitUsage
 	}
-	var forget int64
 	switch {
 	case command == "mcp" || command == "digest":
 		if flags.NArg() != 0 {
@@ -86,8 +91,13 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			return exitUsage
 		}
 		var err error
-		if forget, err = parseID(flags.Arg(0)); err != nil {
+		if id, err = parseID(flags.Arg(0)); err != nil {
 			fmt.Fprintf(stderr, "inktrace: %v\n\n%s", err, usage)
+			return exitUsage
+		}
+	case command == "recall" && id != 0:
+		if flags.NArg() != 0 {
+			fmt.Fprintf(stderr, "inktrace: recall takes words or --id, not both\n\n%s", usage)
 			return exitUsage
 		}
 	case flags.NArg() == 0 || command == "remember" && flags.NArg() > 1:
@@ -95,7 +105,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 
-	if err := run(ctx, command, kind, strings.Join(flags.Args(), " "), global, supersedes, forget, stdout, stderr); err != nil {
+	if err := run(ctx, command, kind, strings.Join(flags.Args(), " "), global, supersedes, id, stdout, stderr); err != nil {
 		fmt.Fprintf(stderr, "inktrace: %v\n", err)
 		return exitError
 	}
@@ -111,7 +121,7 @@ func parseID(s string) (int64, error) {
 	return id, nil
 }
 
-func run(ctx context.Context, command, kind, text string, global bool, supersedes, forget int64, stdout, stderr io.Writer) error {
+func run(ctx context.Context, command, kind, text string, global bool, supersedes, id int64, stdout, stderr io.Writer) error {
 	dir, err := os.Getwd()
 	if err != nil {
 		return err
@@ -145,10 +155,18 @@ func run(ctx context.Context, command, kind, text string, global bool, supersede
 		return err
 	}
 	if command == "forget" {
-		if err := ws.Forget(ctx, forget); err != nil {
+		if err := ws.Forget(ctx, id); err != nil {
 			return err
 		}
-		_, err = fmt.Fprintf(stdout, "forgot #%d\n", forget)
+		_, err = fmt.Fprintf(stdout, "forgot #%d\n", id)
+		return err
+	}
+	if id != 0 {
+		entry, err := ws.RecallID(ctx, id)
+		if err != nil {
+			return err
+		}
+		_, err = io.WriteString(stdout, entry)
 		return err
 	}
 	found, err := ws.Recall(ctx, text)

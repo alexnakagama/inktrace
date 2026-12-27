@@ -633,3 +633,46 @@ func TestGlobal(t *testing.T) {
 		t.Errorf("delete a project entry from project 0: %v, want ErrNotFound", err)
 	}
 }
+
+func TestGet(t *testing.T) {
+	ctx := context.Background()
+	db := openTest(t, filepath.Join(t.TempDir(), "t.db"))
+	mine, other := addProject(t, db), addProject(t, db)
+	local := remember(t, db, mine, "small binary")
+	theirs := remember(t, db, other, "small secret")
+	old := remember(t, db, mine, "port is 80")
+	current := remember(t, db, mine, "port is 8080")
+	if err := db.Supersede(ctx, mine, old, current); err != nil {
+		t.Fatal(err)
+	}
+	shared := newMemory(mine, "g1", "prefer small diffs")
+	shared.Scope = memory.ScopeGlobal
+	global, err := db.Add(ctx, shared)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for name, tt := range map[string]struct {
+		project, id int64
+		want        string
+	}{
+		"own":                 {mine, local, "small binary"},
+		"global":              {other, global, "prefer small diffs"},
+		"global, no project":  {0, global, "prefer small diffs"},
+		"another project's":   {mine, theirs, ""},
+		"project, no project": {0, local, ""},
+		"superseded":          {mine, old, ""},
+		"missing":             {mine, 999, ""},
+	} {
+		got, err := db.Get(ctx, tt.project, tt.id)
+		if tt.want == "" {
+			if !errors.Is(err, memory.ErrNotFound) {
+				t.Errorf("%s: %+v, %v, want ErrNotFound", name, got, err)
+			}
+			continue
+		}
+		if err != nil || got.ID != tt.id || got.Content != tt.want {
+			t.Errorf("%s: %+v, %v", name, got, err)
+		}
+	}
+}

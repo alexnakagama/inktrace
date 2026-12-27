@@ -293,6 +293,27 @@ func (d *DB) Delete(ctx context.Context, projectID, id int64) error {
 	return nil
 }
 
+// Get returns one current memory of the project or a global one, returning
+// memory.ErrNotFound if neither has that id.
+func (d *DB) Get(ctx context.Context, projectID, id int64) (memory.Memory, error) {
+	rows, err := d.db.QueryContext(ctx, `
+		SELECT `+memoryColumns+`
+		FROM memories m
+		WHERE m.id = ? AND (m.project_id = ? OR m.project_id IS NULL) AND m.superseded_by IS NULL`,
+		id, projectID)
+	if err != nil {
+		return memory.Memory{}, fmt.Errorf("get memory: %w", err)
+	}
+	found, err := scanMemories(rows)
+	if err != nil {
+		return memory.Memory{}, fmt.Errorf("get memory: %w", err)
+	}
+	if len(found) == 0 {
+		return memory.Memory{}, memory.ErrNotFound
+	}
+	return found[0], nil
+}
+
 // Search returns up to limit current memories of one project, global ones
 // included, that contain every word of query, best matches first.
 func (d *DB) Search(ctx context.Context, projectID int64, query string, limit int) ([]memory.Memory, error) {

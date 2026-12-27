@@ -84,6 +84,12 @@ func (w *Workspace) Recall(ctx context.Context, query string) (string, error) {
 	return w.service.Recall(ctx, w.project, query)
 }
 
+// RecallID returns one memory of the project, or a global one, in full; see
+// memory.Service.RecallID.
+func (w *Workspace) RecallID(ctx context.Context, id int64) (string, error) {
+	return w.service.RecallID(ctx, w.project, id)
+}
+
 // Forget erases one memory of the project, or a global one.
 func (w *Workspace) Forget(ctx context.Context, id int64) error {
 	return w.service.Forget(ctx, w.project, id)

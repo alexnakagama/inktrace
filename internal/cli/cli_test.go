@@ -73,6 +73,36 @@ func TestGlobal(t *testing.T) {
 	}
 }
 
+func TestRecallID(t *testing.T) {
+	isolate(t)
+	mine, other := t.TempDir(), t.TempDir()
+	for _, args := range [][]string{
+		{"remember", "first note"},
+		{"remember", "--global", "--kind", "preference", "small diffs"},
+	} {
+		if code, _, errOut := runIn(t, mine, args...); code != exitOK {
+			t.Fatalf("%q: %d %q", args, code, errOut)
+		}
+	}
+
+	for _, step := range []struct {
+		dir, id, want string
+	}{
+		{mine, "1", "#1 [fact] first note\n"},
+		{mine, "#1", "#1 [fact] first note\n"},
+		{other, "2", "#2 [preference, global] small diffs\n"},
+	} {
+		if code, out, errOut := runIn(t, step.dir, "recall", "--id", step.id); code != exitOK || out != step.want {
+			t.Errorf("recall --id %s: %d %q %q, want %q", step.id, code, out, errOut, step.want)
+		}
+	}
+	for _, id := range []string{"1", "3"} {
+		if code, out, errOut := runIn(t, other, "recall", "--id", id); code != exitError || out != "" || !strings.Contains(errOut, "not found") {
+			t.Errorf("recall --id %s: %d %q %q", id, code, out, errOut)
+		}
+	}
+}
+
 func TestForget(t *testing.T) {
 	isolate(t)
 	mine, other := t.TempDir(), t.TempDir()
@@ -172,6 +202,12 @@ func TestErrors(t *testing.T) {
 		{[]string{"forget", "1"}, exitError},
 		{[]string{"remember"}, exitUsage},
 		{[]string{"recall", "--global", "x"}, exitUsage},
+		{[]string{"recall", "--id"}, exitUsage},
+		{[]string{"recall", "--id", "0"}, exitUsage},
+		{[]string{"recall", "--id", "one"}, exitUsage},
+		{[]string{"recall", "--id", "1", "x"}, exitUsage},
+		{[]string{"recall", "--id", "1"}, exitError},
+		{[]string{"forget", "--id", "1"}, exitUsage},
 		{[]string{"forget", "--global", "1"}, exitUsage},
 		{[]string{"digest", "--global"}, exitUsage},
 		{[]string{"mcp", "--global"}, exitUsage},

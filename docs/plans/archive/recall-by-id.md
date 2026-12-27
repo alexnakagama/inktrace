@@ -1,3 +1,5 @@
+Status: done 2026-12-26
+
 # Recall by id
 
 **Goal:** open one memory in full by its id, from the CLI and MCP. The digest and

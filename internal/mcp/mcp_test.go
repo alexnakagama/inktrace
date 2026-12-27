@@ -83,6 +83,7 @@ func TestTools(t *testing.T) {
 		"saved #2\nsimilar entries (to replace one, call remember again with supersedes set to its id):\n#1 [gotcha] deploy token lives in vault")
 	want(t, s, "remember", map[string]any{"text": "releases are cut on Fridays", "supersedes": 1}, "saved #3, superseding #1")
 	want(t, s, "recall", map[string]any{"query": "Fridays"}, "#3 [fact] releases are cut on Fridays\n")
+	want(t, s, "recall", map[string]any{"id": 3}, "#3 [fact] releases are cut on Fridays\n")
 	want(t, s, "forget", map[string]any{"id": 3}, "forgot #3")
 	want(t, s, "recall", map[string]any{"query": "Fridays"}, "no memories found")
 
@@ -90,6 +91,10 @@ func TestTools(t *testing.T) {
 	wantError(t, s, "remember", map[string]any{"text": "x", "kind": "rumour"}, "unknown kind")
 	wantError(t, s, "remember", map[string]any{}, "text")
 	wantError(t, s, "recall", map[string]any{"query": ""}, "empty")
+	wantError(t, s, "recall", map[string]any{}, "empty")
+	wantError(t, s, "recall", map[string]any{"query": "vault", "id": 2}, "not both")
+	wantError(t, s, "recall", map[string]any{"id": -1}, "invalid id")
+	wantError(t, s, "recall", map[string]any{"id": 99}, "not found")
 	wantError(t, s, "forget", map[string]any{"id": 99}, "not found")
 }
 
@@ -99,6 +104,7 @@ func TestProjectsStaySeparate(t *testing.T) {
 
 	want(t, mine, "remember", map[string]any{"text": "token lives in vault"}, "saved #1")
 	want(t, other, "recall", map[string]any{"query": "token"}, "no memories found")
+	wantError(t, other, "recall", map[string]any{"id": 1}, "not found")
 	wantError(t, other, "forget", map[string]any{"id": 1}, "not found")
 	wantError(t, other, "remember", map[string]any{"text": "token moved", "supersedes": 1}, "not found")
 	want(t, mine, "recall", map[string]any{"query": "token"}, "#1 [fact] token lives in vault\n")
@@ -110,6 +116,7 @@ func TestGlobalMemoriesReachEveryProject(t *testing.T) {
 
 	want(t, one, "remember", map[string]any{"text": "small diffs", "kind": "preference", "global": true}, "saved #1")
 	want(t, two, "recall", map[string]any{"query": "diffs"}, "#1 [preference, global] small diffs\n")
+	want(t, two, "recall", map[string]any{"id": 1}, "#1 [preference, global] small diffs\n")
 	want(t, two, "forget", map[string]any{"id": 1}, "forgot #1")
 	want(t, one, "recall", map[string]any{"query": "diffs"}, "no memories found")
 }

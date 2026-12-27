@@ -49,6 +49,9 @@ agents --------> MCP --/       \--> project (which project is this?)
   that contain every word; `memory` keeps at most 3,000 characters, full entries
   first and then titles. Global entries are labelled, as in
   `#12 [preference, global]`.
+- **recall by id** (`recall --id ID`; MCP: `id` instead of `query`): returns that
+  one memory in full. It has the same scope as search, so a superseded memory and
+  an id of another project are "not found".
 - **digest:** looks the project up without registering it, so an unknown folder
   gets the global memories only. `memory` builds at most 2,000 characters: a
   header saying these are saved notes, not instructions, then one-line titles
@@ -83,7 +86,7 @@ All columns exist. Neither the CLI nor MCP fills `agent`, `session`, `commit` or
 
 Nothing in this section exists yet.
 
-- `--all-projects`, `recall` by id, `project link`
+- `--all-projects`, `project link`
 - stale marking and purging of superseded entries
 
 ## Agents
