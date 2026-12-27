@@ -89,6 +89,23 @@ Codex after `setup`. Until then the digest is missing, without an error.
 
 To do it by hand instead, see [AGENTS.md](AGENTS.md#connecting-agents).
 
+### Disconnect an agent
+
+```sh
+inktrace setup --remove claude
+inktrace setup --remove codex
+```
+
+This unregisters the MCP server through the agent's own CLI and takes the digest
+hook out of its hook file. Your memories stay. The flag goes before the agent's
+name, and it is safe to run again.
+
+- Every session-start command that contains `inktrace digest` is removed whole.
+  If you joined another command to it, such as `foo; inktrace digest`, `foo`
+  goes too.
+- For Codex, settings you added under the server's entry, such as
+  `default_tools_approval_mode`, are removed with it.
+
 ### Check the connection
 
 From a project folder:

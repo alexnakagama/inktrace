@@ -42,6 +42,7 @@ Usage:
   inktrace project link [--merge] OLD_PATH
       give this moved folder the memories saved at its old path
   inktrace setup claude|codex    connect an agent: the MCP server and the digest hook
+  inktrace setup --remove claude|codex    disconnect it; memories stay
   inktrace doctor    check the binary, database, project and agent connections
   inktrace version    print the version; --version does the same
 
@@ -89,7 +90,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet(command, flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	var kind string
-	var global, dryRun, merge, allProjects, onlyStale bool
+	var global, dryRun, merge, allProjects, onlyStale, remove bool
 	var supersedes, id int64
 	var files []string
 	idFlag := func(target *int64) func(string) error {
@@ -122,7 +123,9 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		}
 		args = args[1:]
 		flags.BoolVar(&merge, "merge", false, "")
-	case "confirm", "forget", "export", "mcp", "digest", "seed", "usage", "setup", "doctor", "version", "--version":
+	case "setup":
+		flags.BoolVar(&remove, "remove", false, "")
+	case "confirm", "forget", "export", "mcp", "digest", "seed", "usage", "doctor", "version", "--version":
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, usage)
 		return exitOK
@@ -152,7 +155,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		}
 	case command == "setup":
 		if flags.NArg() != 1 {
-			fmt.Fprintf(stderr, "inktrace: setup takes one agent, claude or codex\n\n%s", usage)
+			fmt.Fprintf(stderr, "inktrace: setup takes one agent, claude or codex, after any flags\n\n%s", usage)
 			return exitUsage
 		}
 	case command == "export" || command == "import":
@@ -204,7 +207,11 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		err = link(ctx, flags.Arg(0), merge, stdout)
 	case command == "setup":
 		// Setup touches no memories, so it opens no database.
-		err = setupAgent(ctx, flags.Arg(0), stdout)
+		if remove {
+			err = removeAgent(ctx, flags.Arg(0), stdout)
+		} else {
+			err = setupAgent(ctx, flags.Arg(0), stdout)
+		}
 	case command == "doctor":
 		err = doctor(ctx, stdout)
 	case command == "recall" && allProjects:
@@ -243,6 +250,22 @@ func setupAgent(ctx context.Context, agent string, stdout io.Writer) error {
 	if agent == "codex" {
 		fmt.Fprint(stdout, codexNotes)
 	}
+	return nil
+}
+
+func removeAgent(ctx context.Context, agent string, stdout io.Writer) error {
+	result, err := setup.Remove(ctx, agent)
+	if err != nil {
+		return err
+	}
+	server, hook := "not there", "not in"
+	if result.Unregistered {
+		server = "removed"
+	}
+	if result.HookRemoved {
+		hook = "removed from"
+	}
+	fmt.Fprintf(stdout, "MCP server: %s\nsession-start hook: %s %s\n", server, hook, result.HookFile)
 	return nil
 }
 

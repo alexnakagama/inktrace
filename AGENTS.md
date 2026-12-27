@@ -22,7 +22,8 @@ recording the current content of its files; it is CLI only.
 memory from its docs and git history; the agent spends the tokens to read them.
 It is CLI only and was tried with Claude Code, not with Codex.
 `inktrace setup claude|codex` connects an agent: it registers the MCP server and
-adds that hook.
+adds that hook. `inktrace setup --remove claude|codex` undoes both and leaves the
+memories.
 `inktrace doctor` checks the binary, database, project and each agent's
 connection, and says what to do; it is CLI only and repairs nothing.
 The size of each digest and MCP recall and the outcome of each MCP save are
@@ -86,6 +87,19 @@ its keys, and indents it with 2 spaces.
 
 Both commands were run twice with the real agent CLIs in throwaway config
 folders. No session was started from those folders.
+
+`inktrace setup --remove claude|codex` reverses it: `claude mcp remove --scope
+user inktrace` or `codex mcp remove inktrace`, then every session-start command
+that contains `inktrace digest` leaves the hook file, along with what that leaves
+empty. The file is never deleted. Memories are not touched.
+
+- A compound command such as `foo; inktrace digest` is removed whole, `foo`
+  included.
+- Removing Codex's entry also drops the settings added under it, such as
+  `default_tools_approval_mode`.
+- A Claude Code server registered by hand in local or project scope stays.
+
+It was run twice per agent with the real CLIs in throwaway config folders.
 
 `inktrace doctor` reports whether this worked. For each check it prints `ok`,
 `note` or `problem`, and it exits with 1 on any problem:

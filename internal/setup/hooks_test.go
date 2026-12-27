@@ -2,9 +2,11 @@ package setup
 
 import (
 	"bytes"
+	"encoding/json"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -82,6 +84,70 @@ func TestAddHookPresent(t *testing.T) {
 	}
 }
 
+func TestRemoveHook(t *testing.T) {
+	doc := `{
+  "zeta": "a <b> & c",
+  "alpha": {
+    "y": 1.50
+  }
+}
+`
+	added, _, err := addHook([]byte(doc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const digest = `{"type":"command","command":"inktrace digest"}`
+	const other = `{"type":"command","command":"other > x"}`
+	for _, test := range []struct{ name, doc, want string }{
+		{"added", string(added), doc},
+		{"new file", newHookFile, "{}\n"},
+		{
+			"shared group",
+			`{"hooks":{"SessionStart":[{"matcher":"startup","hooks":[` + digest + `,` + other + `]}],"Stop":[]}}`,
+			`{"hooks":{"SessionStart":[{"matcher":"startup","hooks":[` + other + `]}],"Stop":[]}}`,
+		},
+		{
+			"two digest hooks",
+			`{"hooks":{"SessionStart":[{"hooks":[` + digest + `]},{"hooks":[]},{"hooks":[` + digest + `]}]}}`,
+			`{"hooks":{"SessionStart":[{"hooks":[]}]}}`,
+		},
+		{
+			"repeated keys",
+			`{"hooks":{},"hooks":{"SessionStart":[],"SessionStart":[{"hooks":[` + digest + `]}]}}`,
+			`{}`,
+		},
+	} {
+		want := test.want
+		if !strings.HasSuffix(want, "\n") {
+			var indented bytes.Buffer
+			if err := json.Indent(&indented, []byte(want), "", "  "); err != nil {
+				t.Fatal(err)
+			}
+			want = indented.String() + "\n"
+		}
+		out, changed, err := removeHook([]byte(test.doc))
+		if err != nil || !changed || string(out) != want {
+			t.Errorf("%s: removeHook = %s, %v, %v; want %s", test.name, out, changed, err, want)
+		}
+	}
+}
+
+func TestRemoveHookAbsent(t *testing.T) {
+	for _, doc := range []string{
+		"",
+		" \n",
+		`{}`,
+		`{"hooks":{}}`,
+		`{"hooks":{"SessionStart":[]}}`,
+		`{"hooks":{"SessionStart":[null,{},{"hooks":[]},{"hooks":[{"command":"other"}]}]}}`,
+	} {
+		out, changed, err := removeHook([]byte(doc))
+		if err != nil || changed || string(out) != doc {
+			t.Errorf("removeHook(%q) = %s, %v, %v", doc, out, changed, err)
+		}
+	}
+}
+
 func TestAddHookRejects(t *testing.T) {
 	for _, doc := range []string{
 		`{`,
@@ -99,6 +165,9 @@ func TestAddHookRejects(t *testing.T) {
 	} {
 		if out, changed, err := addHook([]byte(doc)); err == nil || changed || out != nil {
 			t.Errorf("addHook(%q) = %s, %v, %v; want an error", doc, out, changed, err)
+		}
+		if out, changed, err := removeHook([]byte(doc)); err == nil || changed || out != nil {
+			t.Errorf("removeHook(%q) = %s, %v, %v; want an error", doc, out, changed, err)
 		}
 	}
 }

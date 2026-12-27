@@ -1,3 +1,4 @@
+Status: done 2026-12-27
 # setup --remove
 **Goal:** `inktrace setup --remove claude|codex` undoes `inktrace setup`: it unregisters the MCP server and takes the digest hook out of the agent's hook file. Memories are untouched.
 ## Decisions

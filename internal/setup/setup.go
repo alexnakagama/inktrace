@@ -21,14 +21,24 @@ type Result struct {
 	HookFile   string
 }
 
+// Removal says what Remove took out. False means it was not there.
+type Removal struct {
+	Unregistered bool // the MCP server
+	HookRemoved  bool
+	HookFile     string
+}
+
 type agentConfig struct {
 	dirEnv, dir, hookFile string
 	register              func(context.Context) (added bool, err error)
+	unregister            []string // the arguments to the agent's CLI
 }
 
 var agents = map[string]agentConfig{
-	"claude": {"CLAUDE_CONFIG_DIR", ".claude", "settings.json", registerClaude},
-	"codex":  {"CODEX_HOME", ".codex", "hooks.json", registerCodex},
+	"claude": {"CLAUDE_CONFIG_DIR", ".claude", "settings.json", registerClaude,
+		[]string{"mcp", "remove", "--scope", "user", "inktrace"}},
+	"codex": {"CODEX_HOME", ".codex", "hooks.json", registerCodex,
+		[]string{"mcp", "remove", "inktrace"}},
 }
 
 // hookPath is the file the agent reads its hooks from.
@@ -84,6 +94,53 @@ func Run(ctx context.Context, agent string) (Result, error) {
 		}
 	}
 	return Result{Registered: added, HookAdded: changed, HookFile: path}, nil
+}
+
+// Remove undoes Run: it unregisters the MCP server from agent and takes the
+// digest hook out. It is safe to run again.
+func Remove(ctx context.Context, agent string) (Removal, error) {
+	config, ok := agents[agent]
+	if !ok {
+		return Removal{}, fmt.Errorf("%w: %q", ErrUnknownAgent, agent)
+	}
+	if _, err := exec.LookPath(agent); err != nil {
+		return Removal{}, fmt.Errorf("%s is not on PATH: %w", agent, err)
+	}
+
+	// The hook file is checked before anything changes.
+	path, err := config.hookPath()
+	if err != nil {
+		return Removal{}, err
+	}
+	doc, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return Removal{}, err
+	}
+	doc, changed, err := removeHook(doc)
+	if err != nil {
+		return Removal{}, fmt.Errorf("%s: %w", path, err)
+	}
+
+	removed, err := unregister(ctx, agent, config.unregister)
+	if err != nil {
+		return Removal{}, err
+	}
+	if changed {
+		if err := writeFile(path, doc); err != nil {
+			return Removal{}, fmt.Errorf("the MCP server is removed, but the hook was not: %w", err)
+		}
+	}
+	return Removal{Unregistered: removed, HookRemoved: changed, HookFile: path}, nil
+}
+
+// unregister goes by the output first: without a server, `claude mcp remove`
+// fails and `codex mcp remove` succeeds.
+func unregister(ctx context.Context, agent string, args []string) (bool, error) {
+	out, err := command(ctx, agent, args...)
+	if strings.Contains(out, "No MCP server named") {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 func registerClaude(ctx context.Context) (bool, error) {

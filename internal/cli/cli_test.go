@@ -575,6 +575,10 @@ func TestErrors(t *testing.T) {
 		{[]string{"setup", "cursor"}, exitUsage},
 		{[]string{"setup", "claude", "codex"}, exitUsage},
 		{[]string{"setup", "--global", "claude"}, exitUsage},
+		{[]string{"setup", "claude", "--remove"}, exitUsage},
+		{[]string{"setup", "--remove"}, exitUsage},
+		{[]string{"setup", "--remove", "cursor"}, exitUsage},
+		{[]string{"doctor", "--remove"}, exitUsage},
 		{[]string{"confirm"}, exitUsage},
 		{[]string{"confirm", "1", "2"}, exitUsage},
 		{[]string{"confirm", "one"}, exitUsage},
@@ -709,8 +713,10 @@ func TestSetup(t *testing.T) {
 	root := isolate(t)
 	bin := t.TempDir()
 	for _, name := range []string{"codex", "inktrace"} {
-		// The fake codex says the server is already registered.
-		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"), 0o700); err != nil {
+		// The fake codex says the server is already registered, and removes it
+		// unless NO_SERVER is set.
+		script := "#!/bin/sh\nif [ -n \"$NO_SERVER\" ]; then echo \"No MCP server named 'inktrace' found.\"; fi\n"
+		if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -721,6 +727,16 @@ func TestSetup(t *testing.T) {
 		want := "MCP server: already there\nsession-start hook: " + hook + " " + hookFile + "\n" + codexNotes
 		if code, out, errOut := runIn(t, root, "setup", "codex"); code != exitOK || out != want || errOut != "" {
 			t.Errorf("setup: %d %q %q, want %q", code, out, errOut, want)
+		}
+	}
+	for _, tt := range []struct{ noServer, server, hook string }{
+		{"", "removed", "removed from"},
+		{"1", "not there", "not in"},
+	} {
+		t.Setenv("NO_SERVER", tt.noServer)
+		want := "MCP server: " + tt.server + "\nsession-start hook: " + tt.hook + " " + hookFile + "\n"
+		if code, out, errOut := runIn(t, root, "setup", "--remove", "codex"); code != exitOK || out != want || errOut != "" {
+			t.Errorf("setup --remove: %d %q %q, want %q", code, out, errOut, want)
 		}
 	}
 	if _, err := os.Stat(filepath.Join(root, "t.db")); !os.IsNotExist(err) {

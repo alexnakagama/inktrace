@@ -9,8 +9,8 @@ the session-start digest, prints instructions for filling a project's memory
 (`seed`), prunes superseded entries, relinks a moved folder to
 its memories, and exports and imports every project's memories. It also
 logs the size of each digest and agent recall, and the CLI summarizes them. The
-CLI also connects an agent to inktrace (`setup`) and checks that it is connected
-(`doctor`).
+CLI also connects an agent to inktrace (`setup`), disconnects it
+(`setup --remove`) and checks that it is connected (`doctor`).
 Budgets and isolation rules are in
 [decision 0003](decisions/0003-budgeted-curated-memory.md).
 
@@ -28,7 +28,7 @@ you -> CLI (doctor) -> setup (agents, binary) and workspace (database, project)
 | `cmd/inktrace` | Entry point; calls `cli` |
 | `internal/cli` | Parses `remember`, `recall`, `list`, `confirm`, `forget`, `digest`, `seed`, `prune`, `usage`, `export`, `import`, `project link`, `setup`, `doctor` and `version`; starts the server for `mcp` |
 | `internal/mcp` | `remember`, `recall` and `forget` as MCP tools over stdio, answering in plain text |
-| `internal/setup` | Registers the MCP server with an agent and adds the digest hook to its hook file, and checks both and the `inktrace` on `PATH`; no database |
+| `internal/setup` | Registers the MCP server with an agent and adds the digest hook to its hook file, removes both, and checks both and the `inktrace` on `PATH`; no database |
 | `internal/workspace` | Picks the database file and binds it to the project of one directory |
 | `internal/memory` | Core rules: kinds, size limits, recall budget, duplicates and similar entries, scopes and project filter, file hashes and the stale mark, the export format and its validation, usage log and its summary |
 | `internal/project` | Finds the aliases of the directory: path, git common directory, `origin` URL without credentials; the path is also the root for a memory's files |
@@ -208,6 +208,15 @@ you -> CLI (doctor) -> setup (agents, binary) and workspace (database, project)
   writes the hook file through a temporary file and a rename, following
   symlinks and keeping the file's mode. Any other answer from the agent's CLI is
   an error that shows its output.
+- **setup --remove** (`inktrace setup --remove claude|codex`, CLI only): needs
+  the agent's CLI on `PATH`, not `inktrace`, and opens no database. In the same
+  order as `setup`, it checks the hook file, calls `claude mcp remove --scope
+  user` or `codex mcp remove`, and writes the file. Output containing
+  `No MCP server named` means the server was not there, whatever the exit code;
+  any other failure is an error. It removes every session-start command that
+  contains `inktrace digest`, so `foo; inktrace digest` goes whole, and the
+  group, `SessionStart` and `hooks` that this leaves empty. No file is created or
+  deleted. Removing Codex's entry also drops the settings added under it.
 - **doctor** (`inktrace doctor`, CLI only): `setup` runs `inktrace version`
   from `PATH`, and for each agent on `PATH` asks `claude mcp get` or
   `codex mcp get --json` whether the server exists and reads the hook file, each

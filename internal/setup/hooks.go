@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -24,55 +25,150 @@ type member struct {
 // addHook adds the session-start digest hook to a hooks JSON document. It
 // returns doc itself, unchanged, when a digest hook is already there.
 func addHook(doc []byte) (out []byte, changed bool, err error) {
-	root := []member{}
-	if len(bytes.TrimSpace(doc)) > 0 {
-		if !json.Valid(doc) {
-			return nil, false, errors.New("not valid JSON")
-		}
-		if root, err = parseObject(doc); err != nil {
-			return nil, false, err
-		}
-	}
-
-	hooks := []member{}
-	if raw, ok := lookup(root, "hooks"); ok {
-		if hooks, err = parseObject(raw); err != nil {
-			return nil, false, fmt.Errorf(`"hooks": %w`, err)
-		}
-	}
-
-	groups := []json.RawMessage{}
-	if raw, ok := lookup(hooks, "SessionStart"); ok {
-		if err := json.Unmarshal(raw, &groups); err != nil || groups == nil {
-			return nil, false, errors.New(`"hooks.SessionStart" is not an array`)
-		}
+	root, hooks, groups, err := parseHooks(doc)
+	if err != nil {
+		return nil, false, err
 	}
 	for _, raw := range groups {
-		var group struct {
-			Hooks []struct {
-				Command string `json:"command"`
-			} `json:"hooks"`
+		digest, err := digestHooks(raw)
+		if err != nil {
+			return nil, false, err
 		}
-		if err := json.Unmarshal(raw, &group); err != nil {
-			return nil, false, fmt.Errorf(`"hooks.SessionStart": %w`, err)
-		}
-		for _, hook := range group.Hooks {
-			if strings.Contains(hook.Command, "inktrace digest") {
-				return doc, false, nil
-			}
+		if slices.Contains(digest, true) {
+			return doc, false, nil
 		}
 	}
 	groups = append(groups, json.RawMessage(digestGroup))
 
 	hooks = set(hooks, "SessionStart", encodeArray(groups))
 	root = set(root, "hooks", encodeObject(hooks))
-
-	var indented bytes.Buffer
-	if err := json.Indent(&indented, encodeObject(root), "", "  "); err != nil {
+	if out, err = format(root); err != nil {
 		return nil, false, err
 	}
+	return out, true, nil
+}
+
+// removeHook takes every digest hook out of a hooks JSON document, with the
+// containers that leaves empty. It returns doc itself, unchanged, when there is
+// no digest hook.
+func removeHook(doc []byte) (out []byte, changed bool, err error) {
+	root, hooks, groups, err := parseHooks(doc)
+	if err != nil {
+		return nil, false, err
+	}
+	kept := []json.RawMessage{}
+	for _, raw := range groups {
+		rest, removed, err := withoutDigest(raw)
+		if err != nil {
+			return nil, false, err
+		}
+		changed = changed || removed
+		if rest != nil {
+			kept = append(kept, rest)
+		}
+	}
+	if !changed {
+		return doc, false, nil
+	}
+
+	if len(kept) > 0 {
+		hooks = set(hooks, "SessionStart", encodeArray(kept))
+	} else {
+		hooks = unset(hooks, "SessionStart")
+	}
+	if len(hooks) > 0 {
+		root = set(root, "hooks", encodeObject(hooks))
+	} else {
+		root = unset(root, "hooks")
+	}
+	if out, err = format(root); err != nil {
+		return nil, false, err
+	}
+	return out, true, nil
+}
+
+// parseHooks returns the document's members, those of "hooks" and the groups of
+// "hooks.SessionStart". Each is empty when missing.
+func parseHooks(doc []byte) (root, hooks []member, groups []json.RawMessage, err error) {
+	root = []member{}
+	if len(bytes.TrimSpace(doc)) > 0 {
+		if !json.Valid(doc) {
+			return nil, nil, nil, errors.New("not valid JSON")
+		}
+		if root, err = parseObject(doc); err != nil {
+			return nil, nil, nil, err
+		}
+	}
+
+	hooks = []member{}
+	if raw, ok := lookup(root, "hooks"); ok {
+		if hooks, err = parseObject(raw); err != nil {
+			return nil, nil, nil, fmt.Errorf(`"hooks": %w`, err)
+		}
+	}
+
+	groups = []json.RawMessage{}
+	if raw, ok := lookup(hooks, "SessionStart"); ok {
+		if err := json.Unmarshal(raw, &groups); err != nil || groups == nil {
+			return nil, nil, nil, errors.New(`"hooks.SessionStart" is not an array`)
+		}
+	}
+	return root, hooks, groups, nil
+}
+
+// digestHooks reports, for each hook of a group, whether it runs the digest.
+func digestHooks(raw json.RawMessage) ([]bool, error) {
+	var group struct {
+		Hooks []struct {
+			Command string `json:"command"`
+		} `json:"hooks"`
+	}
+	if err := json.Unmarshal(raw, &group); err != nil {
+		return nil, fmt.Errorf(`"hooks.SessionStart": %w`, err)
+	}
+	digest := make([]bool, len(group.Hooks))
+	for i, hook := range group.Hooks {
+		digest[i] = strings.Contains(hook.Command, "inktrace digest")
+	}
+	return digest, nil
+}
+
+// withoutDigest returns a group without its digest hooks, or nil when it had no
+// other ones.
+func withoutDigest(raw json.RawMessage) (rest json.RawMessage, removed bool, err error) {
+	digest, err := digestHooks(raw)
+	if err != nil || !slices.Contains(digest, true) {
+		return raw, false, err
+	}
+	group, err := parseObject(raw)
+	if err != nil {
+		return nil, false, fmt.Errorf(`"hooks.SessionStart": %w`, err)
+	}
+	value, _ := lookup(group, "hooks")
+	var hooks []json.RawMessage
+	if err := json.Unmarshal(value, &hooks); err != nil {
+		return nil, false, fmt.Errorf(`"hooks.SessionStart": %w`, err)
+	}
+	kept := []json.RawMessage{}
+	for i, hook := range hooks {
+		if !digest[i] {
+			kept = append(kept, hook)
+		}
+	}
+	if len(kept) == 0 {
+		return nil, true, nil
+	}
+	return encodeObject(set(group, "hooks", encodeArray(kept))), true, nil
+}
+
+// format writes a document with an indent of 2 spaces.
+func format(root []member) ([]byte, error) {
+	var indented bytes.Buffer
+	if err := json.Indent(&indented, encodeObject(root), "", "  "); err != nil {
+		return nil, err
+	}
 	indented.WriteByte('\n')
-	return indented.Bytes(), true, nil
+	return indented.Bytes(), nil
 }
 
 // parseObject splits a valid JSON value into its members, in order.
@@ -116,6 +212,12 @@ func set(members []member, key string, value json.RawMessage) []member {
 		}
 	}
 	return append(members, member{key, value})
+}
+
+// unset removes a key, every time it is repeated: an earlier value would
+// otherwise take its place.
+func unset(members []member, key string) []member {
+	return slices.DeleteFunc(members, func(m member) bool { return m.key == key })
 }
 
 // encodeObject and encodeArray copy the values as they are: json.Marshal would
