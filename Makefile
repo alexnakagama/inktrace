@@ -17,4 +17,4 @@ lint:
 verify: lint test build
 
 dist:
-	./scripts/dist.sh
+	bash scripts/dist.sh

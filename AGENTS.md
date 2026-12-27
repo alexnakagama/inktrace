@@ -29,7 +29,8 @@ After moving a repository without a remote, run
 `inktrace project link [--merge] OLD_PATH` in its new folder to get its memories
 back; `--merge` also keeps any saved there since the move.
 `inktrace version` (or `--version`) prints the version, which the MCP server also
-reports. See the [README](README.md) for installing; no release is tagged yet.
+reports. See the [README](README.md) for installing; `v0.1.0` is tagged but has no
+release archives, because its release workflow failed.
 
 ## Stack
 
@@ -137,7 +138,8 @@ number to edit. A dirty tree adds `+dirty`.
 Never move a pushed tag: the Go module proxy caches it. Fix a mistake with a new
 patch version.
 
-The release workflow has not run on GitHub yet.
+The workflow failed for `v0.1.0` at `make dist` and created no release. It has not
+completed on GitHub yet.
 
 ## Hard rules
 
