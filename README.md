@@ -28,7 +28,7 @@ again to update. To choose the folder or the release:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/alexnakagama/inktrace/master/install.sh |
-  INKTRACE_INSTALL_DIR="$HOME/bin" INKTRACE_VERSION=v0.1.1 sh
+  INKTRACE_INSTALL_DIR="$HOME/bin" INKTRACE_VERSION=v0.2.5 sh
 ```
 
 `inktrace version` prints the version you are running.
@@ -146,7 +146,9 @@ you can use the same memory yourself:
 inktrace remember --kind gotcha "Tests need INKTRACE_DB set to a scratch file"
 inktrace remember --file Makefile "make verify runs lint, test and build"
 inktrace recall "tests"
+inktrace recall --id ID  # the full text of one memory
 inktrace list
+inktrace list --kind gotcha
 inktrace list --stale   # only memories whose files changed
 inktrace confirm ID     # still right after its files changed
 inktrace forget ID
@@ -178,6 +180,9 @@ this in its new folder:
 ```sh
 inktrace project link OLD_PATH
 ```
+
+If you already saved memories there since the move, add `--merge` to keep them
+too.
 
 ## Back up or move your memories
 
@@ -214,7 +219,12 @@ agent's conversation and go wherever the agent sends it.
 
 `forget` really deletes, and forgetting a global memory removes it from every
 project. Superseded entries are erased 180 days later, on a save;
-`inktrace prune` erases all of them at once, in every project.
+`inktrace prune` erases all of them at once, in every project (`--dry-run` only
+counts them).
+
+The database also logs the size of each digest and MCP recall and the outcome of
+each MCP save, without any text. `inktrace usage` summarizes the last 90 days
+across all projects.
 
 ## Limits
 
