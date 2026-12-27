@@ -23,6 +23,9 @@ const (
 	MaxDigestChars = 2000
 )
 
+// SupersededTTL is how long a superseded entry is kept before Remember purges it.
+const SupersededTTL = 180 * 24 * time.Hour
+
 // KindFact is the kind of a memory saved without one.
 const KindFact = "fact"
 
@@ -98,6 +101,10 @@ var ErrNotFound = errors.New("memory not found")
 // Supersede marks oldID as replaced by newID, and Replace does so while adding
 // the new memory, all or nothing. Delete erases a memory. Get, Supersede, Replace
 // and Delete return ErrNotFound if the project has no such (current) memory.
+//
+// Purge erases the entries of every project that were superseded before the
+// given time, or all superseded ones if it is zero, and returns how many. With
+// dryRun it only counts them.
 type Store interface {
 	Add(ctx context.Context, m Memory) (int64, error)
 	Search(ctx context.Context, projectID int64, query string, limit int) ([]Memory, error)
@@ -108,6 +115,7 @@ type Store interface {
 	FindSame(ctx context.Context, projectID int64, kind, content string) (int64, error)
 	Recent(ctx context.Context, projectID int64, kinds []string, limit int) ([]Memory, error)
 	Similar(ctx context.Context, projectID int64, content string, limit int) ([]Memory, error)
+	Purge(ctx context.Context, before time.Time, dryRun bool) (int, error)
 }
 
 // Service applies the memory rules on top of a Store.
@@ -153,7 +161,8 @@ func (s Saved) Report(supersedes int64, hint string) string {
 // ScopeGlobal; m.ProjectID is the project it is saved from in both cases.
 // supersedes is the id of the entry it replaces, or 0 for none. A text already
 // saved with the same kind is not added again: for a project memory that
-// includes the global ones, for a global memory only them.
+// includes the global ones, for a global memory only them. Before adding one, it
+// purges the entries superseded more than SupersededTTL ago, in every project.
 func (s *Service) Remember(ctx context.Context, m Memory, supersedes int64) (Saved, error) {
 	if m.ProjectID <= 0 {
 		return Saved{}, errNoProject
@@ -208,6 +217,10 @@ func (s *Service) Remember(ctx context.Context, m Memory, supersedes int64) (Sav
 	// Looked up before saving, so that an error never follows a saved memory.
 	similar, err := s.similar(ctx, m, supersedes)
 	if err != nil {
+		return Saved{}, fmt.Errorf("remember: %w", err)
+	}
+	// Purged first, to make room. Current entries are never touched.
+	if _, err := s.store.Purge(ctx, m.CreatedAt.Add(-SupersededTTL), false); err != nil {
 		return Saved{}, fmt.Errorf("remember: %w", err)
 	}
 	var id int64
@@ -294,6 +307,16 @@ func (s *Service) Forget(ctx context.Context, projectID, id int64) error {
 		return fmt.Errorf("forget #%d: %w", id, err)
 	}
 	return nil
+}
+
+// Prune erases every superseded entry of any age, in all projects, and returns
+// how many. With dryRun it only counts them.
+func (s *Service) Prune(ctx context.Context, dryRun bool) (int, error) {
+	n, err := s.store.Purge(ctx, time.Time{}, dryRun)
+	if err != nil {
+		return 0, fmt.Errorf("prune: %w", err)
+	}
+	return n, nil
 }
 
 // Recall returns the project's and the global memories matching query as plain text of at most

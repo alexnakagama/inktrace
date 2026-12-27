@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 )
 
@@ -22,6 +23,20 @@ type fakeStore struct {
 	replaced   []int64
 	superseded [][2]int64
 	sameIn     []int64
+
+	purged   []purge
+	purgeN   int
+	purgeErr error
+}
+
+type purge struct {
+	before time.Time
+	dryRun bool
+}
+
+func (f *fakeStore) Purge(_ context.Context, before time.Time, dryRun bool) (int, error) {
+	f.purged = append(f.purged, purge{before, dryRun})
+	return f.purgeN, cmp.Or(f.purgeErr, f.err)
 }
 
 func (f *fakeStore) Replace(_ context.Context, m Memory, oldID int64) (int64, error) {
@@ -143,6 +158,48 @@ func TestRemember(t *testing.T) {
 				t.Fatalf("missing defaults: %+v", m)
 			}
 		})
+	}
+}
+
+func TestRememberPurges(t *testing.T) {
+	ctx := context.Background()
+	in := Memory{ProjectID: 1, Content: "x"}
+	for _, supersedes := range []int64{0, 3} {
+		store := &fakeStore{}
+		if _, err := NewService(store).Remember(ctx, in, supersedes); err != nil {
+			t.Fatal(err)
+		}
+		want := purge{before: store.added[0].CreatedAt.Add(-180 * 24 * time.Hour)}
+		if !slices.Equal(store.purged, []purge{want}) {
+			t.Errorf("supersedes %d: purged %v, want %v", supersedes, store.purged, want)
+		}
+	}
+
+	// Nothing is saved, so nothing is purged.
+	store := &fakeStore{same: 7}
+	if _, err := NewService(store).Remember(ctx, in, 0); err != nil || len(store.purged) != 0 {
+		t.Errorf("duplicate: purged %v, %v", store.purged, err)
+	}
+
+	boom := errors.New("boom")
+	store = &fakeStore{purgeErr: boom}
+	if _, err := NewService(store).Remember(ctx, in, 0); !errors.Is(err, boom) || len(store.added) != 0 {
+		t.Errorf("failed purge: added %v, %v", store.added, err)
+	}
+}
+
+func TestPrune(t *testing.T) {
+	ctx := context.Background()
+	for _, dryRun := range []bool{false, true} {
+		store := &fakeStore{purgeN: 2}
+		n, err := NewService(store).Prune(ctx, dryRun)
+		if n != 2 || err != nil || !slices.Equal(store.purged, []purge{{dryRun: dryRun}}) {
+			t.Errorf("dry run %v: %d, %v, purged %v", dryRun, n, err, store.purged)
+		}
+	}
+	boom := errors.New("boom")
+	if _, err := NewService(&fakeStore{err: boom}).Prune(ctx, false); !errors.Is(err, boom) {
+		t.Errorf("error = %v", err)
 	}
 }
 

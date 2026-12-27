@@ -24,6 +24,7 @@ Usage:
   inktrace forget ID
   inktrace mcp    serve these three to agents, over stdin and stdout
   inktrace digest    print a short list of memories, for a session-start hook
+  inktrace prune [--dry-run]    erase the superseded entries of all projects
 
 Memories belong to the project of the current directory. Those saved with
 --global show up in every project, and forget erases them for all. The database is
@@ -48,7 +49,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet(command, flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	var kind string
-	var global bool
+	var global, dryRun bool
 	var supersedes, id int64
 	idFlag := func(target *int64) func(string) error {
 		return func(s string) (err error) {
@@ -63,6 +64,8 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		flags.Func("supersedes", "", idFlag(&supersedes))
 	case "recall":
 		flags.Func("id", "", idFlag(&id))
+	case "prune":
+		flags.BoolVar(&dryRun, "dry-run", false, "")
 	case "forget", "mcp", "digest":
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, usage)
@@ -80,7 +83,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 	switch {
-	case command == "mcp" || command == "digest":
+	case command == "mcp" || command == "digest" || command == "prune":
 		if flags.NArg() != 0 {
 			fmt.Fprintf(stderr, "inktrace: %s takes no arguments\n\n%s", command, usage)
 			return exitUsage
@@ -105,7 +108,14 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 
-	if err := run(ctx, command, kind, strings.Join(flags.Args(), " "), global, supersedes, id, stdout, stderr); err != nil {
+	var err error
+	if command == "prune" {
+		// Pruning covers every project, so it does not look for the current one.
+		err = prune(ctx, dryRun, stdout)
+	} else {
+		err = run(ctx, command, kind, strings.Join(flags.Args(), " "), global, supersedes, id, stdout, stderr)
+	}
+	if err != nil {
 		fmt.Fprintf(stderr, "inktrace: %v\n", err)
 		return exitError
 	}
@@ -119,6 +129,19 @@ func parseID(s string) (int64, error) {
 		return 0, fmt.Errorf("invalid id %q", s)
 	}
 	return id, nil
+}
+
+func prune(ctx context.Context, dryRun bool, stdout io.Writer) error {
+	n, err := workspace.Prune(ctx, dryRun)
+	if err != nil {
+		return err
+	}
+	done := "pruned"
+	if dryRun {
+		done = "would prune"
+	}
+	_, err = fmt.Fprintf(stdout, "%s %d superseded entries\n", done, n)
+	return err
 }
 
 func run(ctx context.Context, command, kind, text string, global bool, supersedes, id int64, stdout, stderr io.Writer) error {

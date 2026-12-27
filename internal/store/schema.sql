@@ -28,6 +28,8 @@ CREATE TABLE IF NOT EXISTS memories (
     created_at    INTEGER NOT NULL,
     -- No foreign key: deleting the replacement must not revive this entry.
     superseded_by INTEGER,
+    -- Unix seconds. NULL while current, or if an older binary superseded it.
+    superseded_at INTEGER,
     CHECK ((scope = 'project') = (project_id IS NOT NULL))
 );
 

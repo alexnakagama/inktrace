@@ -3,6 +3,7 @@ package store
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/alexnakagama/inktrace/internal/memory"
 	"github.com/alexnakagama/inktrace/internal/project"
@@ -191,14 +193,92 @@ func TestSupersede(t *testing.T) {
 			t.Errorf("supersede #%d: %v, want ErrNotFound", target, err)
 		}
 	}
+	before := time.Now().Unix()
 	if err := db.Supersede(ctx, mine, old, current); err != nil {
 		t.Fatal(err)
+	}
+	if at := supersededAt(t, db, old); at < before || at > time.Now().Unix() {
+		t.Errorf("superseded at %d, want now", at)
 	}
 	if got := search(t, db, mine, "port"); len(got) != 1 || got[0].ID != current {
 		t.Fatalf("got %+v", got)
 	}
 	if err := db.Supersede(ctx, mine, old, current); !errors.Is(err, memory.ErrNotFound) {
 		t.Errorf("supersede twice: %v, want ErrNotFound", err)
+	}
+}
+
+// oldMemories is the table as it was before superseded_at.
+const oldMemories = `CREATE TABLE memories (
+	id            INTEGER PRIMARY KEY AUTOINCREMENT,
+	uid           TEXT NOT NULL UNIQUE,
+	scope         TEXT NOT NULL CHECK (scope IN ('global', 'project')),
+	project_id    INTEGER REFERENCES projects (id),
+	kind          TEXT NOT NULL CHECK (kind IN ('decision', 'fact', 'preference', 'gotcha')),
+	content       TEXT NOT NULL,
+	agent         TEXT NOT NULL DEFAULT '',
+	session       TEXT NOT NULL DEFAULT '',
+	"commit"      TEXT NOT NULL DEFAULT '',
+	files         TEXT NOT NULL DEFAULT '[]',
+	created_at    INTEGER NOT NULL,
+	superseded_by INTEGER,
+	CHECK ((scope = 'project') = (project_id IS NOT NULL))
+)`
+
+// supersededAt returns when the entry was superseded, or 0 if it has no date.
+func supersededAt(t *testing.T, db *DB, id int64) int64 {
+	t.Helper()
+	var at int64
+	err := db.db.QueryRow(`SELECT COALESCE(superseded_at, 0) FROM memories WHERE id = ?`, id).Scan(&at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return at
+}
+
+func TestMigrate(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "t.db")
+	old, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer old.Close()
+	for _, statement := range []string{oldMemories, schema, `
+		INSERT INTO memories (uid, scope, kind, content, created_at, superseded_by)
+		VALUES ('a', 'global', 'fact', 'port is 80', 1, 2), ('b', 'global', 'fact', 'port is 8080', 1, NULL)`,
+	} {
+		if _, err := old.Exec(statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	before := time.Now().Unix()
+	db := openTest(t, path)
+	at := supersededAt(t, db, 1)
+	if at < before || at > time.Now().Unix() {
+		t.Errorf("superseded entry dated %d, want the upgrade time", at)
+	}
+	if got := supersededAt(t, db, 2); got != 0 {
+		t.Errorf("current entry dated %d", got)
+	}
+	// A second open must not date anything again.
+	if _, err := db.db.Exec(`UPDATE memories SET superseded_at = 7 WHERE id = 1`); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	db = openTest(t, path)
+	if got := supersededAt(t, db, 1); got != 7 {
+		t.Errorf("after reopening: dated %d, want 7", got)
+	}
+	var indexes int
+	if err := db.db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE name = 'memories_superseded'`).Scan(&indexes); err != nil {
+		t.Fatal(err)
+	}
+	if indexes != 1 {
+		t.Errorf("%d memories_superseded indexes, want 1", indexes)
 	}
 }
 
@@ -353,6 +433,138 @@ func TestDeleteAtDiskCap(t *testing.T) {
 	}
 }
 
+func TestPurge(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "t.db")
+	db := openTest(t, path)
+	mine, other := addProject(t, db), addProject(t, db)
+	const secret = "the password is zyzzyvaquux"
+	// supersede saves an entry, replaces it and returns its id.
+	supersede := func(project int64, content string) int64 {
+		t.Helper()
+		old := remember(t, db, project, content)
+		if err := db.Supersede(ctx, project, old, remember(t, db, project, "after "+content)); err != nil {
+			t.Fatal(err)
+		}
+		return old
+	}
+	purge := func(before time.Time, dryRun bool, want int) {
+		t.Helper()
+		if got, err := db.Purge(ctx, before, dryRun); got != want || err != nil {
+			t.Fatalf("purge before %v, dry run %v: %d, %v, want %d", before, dryRun, got, err, want)
+		}
+	}
+	purge(time.Time{}, false, 0)
+
+	dates := map[int64]int64{ // 0 is no date.
+		supersede(mine, secret):            100,
+		supersede(other, "their old note"): 100,
+		supersede(mine, "recent note"):     300,
+		supersede(mine, "undated note"):    0,
+	}
+	// Dated after every save, which would purge entries this old.
+	for id, at := range dates {
+		if _, err := db.db.Exec(`UPDATE memories SET superseded_at = NULLIF(?, 0) WHERE id = ?`, at, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	all := count(t, db)
+
+	purge(time.Unix(200, 0), true, 2)
+	purge(time.Time{}, true, 4)
+	if n := count(t, db); n != all {
+		t.Fatalf("dry run left %d of %d", n, all)
+	}
+	purge(time.Unix(200, 0), false, 2)
+	if n := count(t, db); n != all-2 {
+		t.Fatalf("%d memories, want %d", n, all-2)
+	}
+	// The database is still open, so the WAL file has not been removed.
+	for _, name := range []string{path, path + "-wal"} {
+		data, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The replacement holds the same words, so look for the whole old entry.
+		if bytes.Count(data, []byte(secret)) != bytes.Count(data, []byte("after "+secret)) {
+			t.Errorf("%s still contains the purged text", filepath.Base(name))
+		}
+	}
+	purge(time.Time{}, false, 2)
+	// Only the four replacements, all active, are left.
+	if n := count(t, db); n != 4 {
+		t.Errorf("%d memories, want 4", n)
+	}
+}
+
+func TestPurgeErasesWords(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "t.db")
+	db := openTest(t, path)
+	p := addProject(t, db)
+	for i := range 20 {
+		remember(t, db, p, fmt.Sprintf("earlier note %d", i))
+	}
+	old := remember(t, db, p, "the password is zyzzyvaquux")
+	for i := range 20 {
+		remember(t, db, p, fmt.Sprintf("later note %d", i))
+	}
+	if err := db.Supersede(ctx, p, old, remember(t, db, p, "no password any more")); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := db.Purge(ctx, time.Time{}, false); n != 1 || err != nil {
+		t.Fatalf("purged %d, %v", n, err)
+	}
+	for _, name := range []string{path, path + "-wal"} {
+		data, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The index may share a prefix with the previous word, so look for a tail.
+		if bytes.Contains(data, []byte("zzyvaquux")) {
+			t.Errorf("%s still contains the purged text", filepath.Base(name))
+		}
+	}
+}
+
+func TestPurgeAtDiskCap(t *testing.T) {
+	ctx := context.Background()
+	db, err := open(ctx, filepath.Join(t.TempDir(), "t.db"), 64*pageSize)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	p := addProject(t, db)
+	s := memory.NewService(db)
+
+	var ids []int64
+	for {
+		saved, err := s.Remember(ctx, capEntry(p, len(ids)), 0)
+		if err != nil {
+			if !strings.Contains(err.Error(), "database is full") {
+				t.Fatal(err)
+			}
+			break
+		}
+		ids = append(ids, saved.ID)
+		if len(ids) > 1000 {
+			t.Fatal("cap not enforced")
+		}
+	}
+	// Superseding updates rows in place, so it works on a full database.
+	for _, id := range ids[:len(ids)-1] {
+		if err := db.Supersede(ctx, p, id, ids[len(ids)-1]); err != nil {
+			t.Fatalf("supersede #%d: %v", id, err)
+		}
+	}
+	if n, err := db.Purge(ctx, time.Time{}, false); n != len(ids)-1 || err != nil {
+		t.Fatalf("purged %d of %d, %v", n, len(ids)-1, err)
+	}
+	if _, err := s.Remember(ctx, capEntry(p, len(ids)), 0); err != nil {
+		t.Fatalf("saving after a purge: %v", err)
+	}
+}
+
 func TestDiskCap(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "t.db")
 	db, err := open(context.Background(), path, 64*pageSize)
@@ -366,7 +578,7 @@ func TestDiskCap(t *testing.T) {
 	for i := 0; ; i++ {
 		_, err := s.Remember(context.Background(), capEntry(p, i), 0)
 		if err != nil {
-			if !strings.Contains(err.Error(), "database is full") {
+			if msg := err.Error(); !strings.Contains(msg, "database is full") || !strings.Contains(msg, "inktrace prune") {
 				t.Fatal(err)
 			}
 			return

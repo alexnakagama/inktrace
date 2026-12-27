@@ -8,6 +8,8 @@ learn about a project.
 warnings. A memory saved as global (`--global` in the CLI, `global: true` in MCP)
 shows up in every project, and `forget` erases it for all of them.
 `inktrace digest` prints the session-start digest for a hook.
+Superseded entries are erased 180 days later, on a save; `inktrace prune` erases
+all of them at once, in every project (`--dry-run` only counts them).
 
 ## Stack
 

@@ -3,7 +3,8 @@
 ## Today
 
 The CLI and the MCP server can save, search, replace and erase the memories of the
-current project and the global ones. The CLI also prints the session-start digest.
+current project and the global ones. The CLI also prints the session-start digest
+and prunes superseded entries.
 Budgets and isolation rules are in
 [decision 0003](decisions/0003-budgeted-curated-memory.md).
 
@@ -16,7 +17,7 @@ agents --------> MCP --/       \--> project (which project is this?)
 | Package | Responsibility |
 | --- | --- |
 | `cmd/inktrace` | Entry point; calls `cli` |
-| `internal/cli` | Parses `remember`, `recall`, `forget` and `digest`; starts the server for `mcp` |
+| `internal/cli` | Parses `remember`, `recall`, `forget`, `digest` and `prune`; starts the server for `mcp` |
 | `internal/mcp` | `remember`, `recall` and `forget` as MCP tools over stdio, answering in plain text |
 | `internal/workspace` | Picks the database file and binds it to the project of one directory |
 | `internal/memory` | Core rules: kinds, size limits, recall budget, duplicates and similar entries, scopes and project filter |
@@ -25,7 +26,7 @@ agents --------> MCP --/       \--> project (which project is this?)
 
 ### Data flow
 
-- **every command or tool call except `digest`:** `project` collects the aliases and `store` resolves them to
+- **every command or tool call except `digest` and `prune`:** `project` collects the aliases and `store` resolves them to
   one project id, creating the project on first use. Aliases of different
   projects, or a changed `origin`, make it fail. The directory is the current one
   for the CLI, and the server's starting folder for MCP, which opens and closes
@@ -45,6 +46,13 @@ agents --------> MCP --/       \--> project (which project is this?)
   memory from the rest. A global memory replacing a project one promotes it. If
   the text is already saved, the old one is linked to that entry, so a save that
   warned about a similar entry can be rerun to replace it.
+- **purge:** just before `remember` adds a new entry, the store erases the
+  entries of every project that were superseded more than 180 days ago, the same
+  way `forget` does. A duplicate that adds nothing, reads and `digest` never
+  purge. If the purge fails, `remember` fails and saves nothing.
+- **prune** (`inktrace prune`, CLI only): erases every superseded entry of any
+  age, in all projects, and works outside a project. `--dry-run` only counts
+  them. The space is reused by later saves; the file does not shrink.
 - **recall:** `store` returns current memories of the project and global ones
   that contain every word; `memory` keeps at most 3,000 characters, full entries
   first and then titles. Global entries are labelled, as in
@@ -77,17 +85,22 @@ test.
 
 `id` (short, local), `uid` (random, global), `scope` (global or project),
 `project_id`, `kind` (decision, fact, preference, gotcha),
-`content`, `agent`, `session`, `commit`, `files`, `created_at`, `superseded_by`.
+`content`, `agent`, `session`, `commit`, `files`, `created_at`, `superseded_by`,
+`superseded_at`.
 
 All columns exist. Neither the CLI nor MCP fills `agent`, `session`, `commit` or
 `files`. A global memory has no `project_id`.
+
+`superseded_at` starts the 180 days. Entries already superseded when the column
+was added got the time of that upgrade. Entries superseded later by an older
+binary have none, so only `prune` erases them.
 
 ## Planned
 
 Nothing in this section exists yet.
 
 - `--all-projects`, `project link`
-- stale marking and purging of superseded entries
+- marking entries as stale when their files change
 
 ## Agents
 

@@ -1,3 +1,4 @@
+Status: done 2026-12-26
 # Purge superseded entries
 
 **Goal:** erase entries 180 days after they are superseded, and add `inktrace prune` to free space on demand.

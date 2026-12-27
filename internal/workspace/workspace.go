@@ -52,21 +52,37 @@ func Digest(ctx context.Context, dir string) (string, error) {
 	return memory.NewService(db).Digest(ctx, id)
 }
 
+// Prune erases the superseded entries of every project, or only counts them on
+// a dry run; see memory.Service.Prune. It needs no project, so it works from any
+// directory.
+func Prune(ctx context.Context, dryRun bool) (int, error) {
+	db, err := openStore(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer db.Close()
+	return memory.NewService(db).Prune(ctx, dryRun)
+}
+
 // openDatabase returns the open database and the aliases of dir's project.
 func openDatabase(ctx context.Context, dir string) (*store.DB, []project.Alias, error) {
 	aliases, err := project.Detect(ctx, dir)
 	if err != nil {
 		return nil, nil, err
 	}
-	path, err := databasePath()
-	if err != nil {
-		return nil, nil, err
-	}
-	db, err := store.Open(ctx, path)
+	db, err := openStore(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
 	return db, aliases, nil
+}
+
+func openStore(ctx context.Context) (*store.DB, error) {
+	path, err := databasePath()
+	if err != nil {
+		return nil, err
+	}
+	return store.Open(ctx, path)
 }
 
 // Remember saves a memory of the project, or a global one; see

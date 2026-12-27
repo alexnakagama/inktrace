@@ -128,7 +128,33 @@ func migrate(ctx context.Context, db *sql.DB) error {
 	if _, err := tx.ExecContext(ctx, schema); err != nil {
 		return err
 	}
+	if err := addSupersededAt(ctx, tx); err != nil {
+		return err
+	}
+	// Not in schema.sql, which runs before an old database has the column.
+	if _, err := tx.ExecContext(ctx, `
+		CREATE INDEX IF NOT EXISTS memories_superseded ON memories (superseded_at)
+		WHERE superseded_by IS NOT NULL`); err != nil {
+		return err
+	}
 	return tx.Commit()
+}
+
+// addSupersededAt adds the column to a database created without it. Entries
+// already superseded get the current time, as the real one is unknown.
+func addSupersededAt(ctx context.Context, tx *sql.Tx) error {
+	var n int
+	err := tx.QueryRowContext(ctx,
+		`SELECT count(*) FROM pragma_table_info('memories') WHERE name = 'superseded_at'`).Scan(&n)
+	if err != nil || n > 0 {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `ALTER TABLE memories ADD COLUMN superseded_at INTEGER`); err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx,
+		`UPDATE memories SET superseded_at = unixepoch() WHERE superseded_by IS NOT NULL`)
+	return err
 }
 
 func isCode(err error, code int) bool {
@@ -215,7 +241,7 @@ func supersede(ctx context.Context, e execer, projectID, oldID, newID int64) err
 	// An entry never supersedes itself, which would only hide it. That can
 	// happen in Replace when oldID did not exist before the insert.
 	res, err := e.ExecContext(ctx, `
-		UPDATE memories SET superseded_by = ?
+		UPDATE memories SET superseded_by = ?, superseded_at = unixepoch()
 		WHERE id = ? AND id <> ? AND superseded_by IS NULL
 			AND (project_id = ? OR (project_id IS NULL
 				AND EXISTS (SELECT 1 FROM memories WHERE id = ? AND project_id IS NULL)))`,
@@ -235,7 +261,7 @@ func supersede(ctx context.Context, e execer, projectID, oldID, newID int64) err
 
 func fullError(err error) error {
 	if isCode(err, sqlite3.SQLITE_FULL) {
-		return fmt.Errorf("database is full (cap %d MB) or the disk is: %w", maxBytes>>20, err)
+		return fmt.Errorf("database is full (cap %d MB) or the disk is; `inktrace prune` erases superseded entries: %w", maxBytes>>20, err)
 	}
 	return err
 }
@@ -262,35 +288,70 @@ func (d *DB) FindSame(ctx context.Context, projectID int64, kind, content string
 // Delete erases one memory of the project or a global one, returning
 // memory.ErrNotFound if neither has that id.
 func (d *DB) Delete(ctx context.Context, projectID, id int64) error {
-	tx, err := d.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("delete memory: %w", err)
-	}
-	defer tx.Rollback()
-	// Without this, FTS5 keeps the words of a deleted entry in its index.
-	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO memories_fts (memories_fts, rank) VALUES ('secure-delete', 1)`); err != nil {
-		return fmt.Errorf("delete memory: %w", err)
-	}
-	res, err := tx.ExecContext(ctx, `DELETE FROM memories WHERE id = ? AND (project_id = ? OR project_id IS NULL)`, id, projectID)
-	if err != nil {
-		return fmt.Errorf("delete memory: %w", err)
-	}
-	n, err := res.RowsAffected()
+	n, err := d.erase(ctx, `DELETE FROM memories WHERE id = ? AND (project_id = ? OR project_id IS NULL)`, id, projectID)
 	if err != nil {
 		return fmt.Errorf("delete memory: %w", err)
 	}
 	if n == 0 {
 		return memory.ErrNotFound
 	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("delete memory: %w", err)
+	return nil
+}
+
+// Purge erases the superseded entries of every project, and the global ones,
+// that were superseded before the given time, and returns how many. A zero time
+// means any age, including entries with no date. With dryRun it only counts them.
+func (d *DB) Purge(ctx context.Context, before time.Time, dryRun bool) (int, error) {
+	where := "superseded_by IS NOT NULL"
+	var args []any
+	if !before.IsZero() {
+		where += " AND superseded_at < ?"
+		args = append(args, before.Unix())
 	}
-	// The WAL still holds the old pages. The memory is already deleted, so a
+	// Counted first, so that nothing is written when there is nothing to erase.
+	var n int
+	err := d.db.QueryRowContext(ctx, `SELECT count(*) FROM memories WHERE `+where, args...).Scan(&n)
+	if err != nil {
+		return 0, fmt.Errorf("purge memories: %w", err)
+	}
+	if n == 0 || dryRun {
+		return n, nil
+	}
+	if n, err = d.erase(ctx, `DELETE FROM memories WHERE `+where, args...); err != nil {
+		return 0, fmt.Errorf("purge memories: %w", fullError(err))
+	}
+	return n, nil
+}
+
+// erase runs a DELETE on memories so that no text is left in the files, and
+// returns how many entries it erased.
+func (d *DB) erase(ctx context.Context, query string, args ...any) (int, error) {
+	tx, err := d.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	// Without this, FTS5 keeps the words of a deleted entry in its index.
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO memories_fts (memories_fts, rank) VALUES ('secure-delete', 1)`); err != nil {
+		return 0, err
+	}
+	res, err := tx.ExecContext(ctx, query, args...)
+	if err != nil {
+		return 0, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil || n == 0 {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	// The WAL still holds the old pages. The entries are already deleted, so a
 	// checkpoint blocked by another process is not an error: a later one will
 	// clear them.
 	_, _ = d.db.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`)
-	return nil
+	return int(n), nil
 }
 
 // Get returns one current memory of the project or a global one, returning

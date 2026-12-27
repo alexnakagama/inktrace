@@ -182,6 +182,44 @@ func TestDigest(t *testing.T) {
 	}
 }
 
+func TestPrune(t *testing.T) {
+	isolate(t)
+	one, two, broken := t.TempDir(), t.TempDir(), t.TempDir()
+	// Project detection fails here, and prune must not need it.
+	if err := os.WriteFile(filepath.Join(broken, ".git"), []byte("gitdir: missing\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct {
+		dir  string
+		args []string
+	}{
+		{one, []string{"remember", "the server port is 80"}},
+		{one, []string{"remember", "--supersedes", "1", "the server port is 8080"}},
+		{two, []string{"remember", "tests need docker"}},
+		{two, []string{"remember", "--supersedes", "3", "tests need podman"}},
+	} {
+		if code, _, errOut := runIn(t, step.dir, step.args...); code != exitOK {
+			t.Fatalf("%q: %d %q", step.args, code, errOut)
+		}
+	}
+
+	for _, step := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"prune", "--dry-run"}, "would prune 2 superseded entries\n"},
+		{[]string{"prune"}, "pruned 2 superseded entries\n"},
+		{[]string{"prune"}, "pruned 0 superseded entries\n"},
+	} {
+		if code, out, errOut := runIn(t, broken, step.args...); code != exitOK || out != step.want {
+			t.Errorf("%q: %d %q %q, want %q", step.args, code, out, errOut, step.want)
+		}
+	}
+	if code, out, errOut := runIn(t, one, "recall", "port"); code != exitOK || out != "#2 [fact] the server port is 8080\n" {
+		t.Errorf("recall: %d %q %q", code, out, errOut)
+	}
+}
+
 func TestErrors(t *testing.T) {
 	root := isolate(t)
 	for _, tt := range []struct {
@@ -189,7 +227,10 @@ func TestErrors(t *testing.T) {
 		code int
 	}{
 		{nil, exitUsage},
-		{[]string{"prune"}, exitUsage},
+		{[]string{"compact"}, exitUsage},
+		{[]string{"prune", "here"}, exitUsage},
+		{[]string{"prune", "--global"}, exitUsage},
+		{[]string{"forget", "--dry-run", "1"}, exitUsage},
 		{[]string{"mcp", "here"}, exitUsage},
 		{[]string{"mcp", "--kind", "fact"}, exitUsage},
 		{[]string{"digest", "here"}, exitUsage},

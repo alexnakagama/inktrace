@@ -108,8 +108,10 @@ Estimates assume about 4 characters per token.
   80,000 memories at the measured size.
 - The write-ahead log sits outside that cap, so limit it with
   `journal_size_limit` and regular checkpoints.
-- Superseded entries are purged after 180 days. Active entries are never deleted
-  automatically: at the cap, `remember` fails and suggests `inktrace prune`.
+- Superseded entries are purged 180 days after they are superseded, on the next
+  save of a new entry. Active entries are never deleted automatically: at the
+  cap, `remember` fails and suggests `inktrace prune`, which erases all
+  superseded entries of every project, whatever their age.
 - Never store transcripts, file contents or diffs.
 
 ### Project isolation
