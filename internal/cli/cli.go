@@ -27,7 +27,9 @@ Usage:
   inktrace recall --id ID
   inktrace recall --all-projects "words"    search every project, naming each one
   inktrace recall --all-projects --id ID
-  inktrace list [--kind KIND]    list every memory of this project, newest first
+  inktrace list [--kind KIND] [--stale]
+      list every memory of this project, newest first; --stale keeps only those
+      whose files changed
   inktrace forget ID
   inktrace mcp    serve these three to agents, over stdin and stdout
   inktrace digest    print a short list of memories, for a session-start hook
@@ -86,7 +88,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet(command, flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	var kind string
-	var global, dryRun, merge, allProjects bool
+	var global, dryRun, merge, allProjects, onlyStale bool
 	var supersedes, id int64
 	var files []string
 	idFlag := func(target *int64) func(string) error {
@@ -109,6 +111,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		flags.BoolVar(&allProjects, "all-projects", false, "")
 	case "list":
 		flags.StringVar(&kind, "kind", "", "")
+		flags.BoolVar(&onlyStale, "stale", false, "")
 	case "prune", "import":
 		flags.BoolVar(&dryRun, "dry-run", false, "")
 	case "project":
@@ -206,7 +209,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	case command == "recall" && allProjects:
 		err = recallAll(ctx, strings.Join(flags.Args(), " "), id, stdout, stderr)
 	default:
-		err = run(ctx, command, kind, strings.Join(flags.Args(), " "), global, supersedes, id, files, stdout, stderr)
+		err = run(ctx, command, kind, strings.Join(flags.Args(), " "), global, supersedes, id, files, onlyStale, stdout, stderr)
 	}
 	if errors.Is(err, errSkipped) || errors.Is(err, errProblems) {
 		// importFile and doctor already said what is wrong.
@@ -425,7 +428,7 @@ func link(ctx context.Context, oldPath string, merge bool, stdout io.Writer) err
 	return err
 }
 
-func run(ctx context.Context, command, kind, text string, global bool, supersedes, id int64, files []string, stdout, stderr io.Writer) error {
+func run(ctx context.Context, command, kind, text string, global bool, supersedes, id int64, files []string, onlyStale bool, stdout, stderr io.Writer) error {
 	dir, err := os.Getwd()
 	if err != nil {
 		return err
@@ -445,9 +448,14 @@ func run(ctx context.Context, command, kind, text string, global bool, supersede
 		return err
 	}
 	if command == "list" {
-		found, err := workspace.List(ctx, dir, kind)
+		found, err := workspace.List(ctx, dir, kind, onlyStale)
 		if err != nil {
 			return err
+		}
+		// "no memories found" would read as an empty project.
+		if found == "" && onlyStale {
+			fmt.Fprintln(stderr, "no stale memories found")
+			return nil
 		}
 		return writeFound(found, stdout, stderr)
 	}

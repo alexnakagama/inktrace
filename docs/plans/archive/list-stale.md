@@ -1,3 +1,4 @@
+Status: done 2026-12-27
 # List stale memories
 **Goal:** `inktrace list --stale` prints only the memories marked "may be stale", each with its files and which of them changed, so a person can find and fix outdated ones.   **ADR:** [0003](../../decisions/0003-budgeted-curated-memory.md) (keeping memories useful)
 ## Decisions

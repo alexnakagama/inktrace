@@ -742,7 +742,7 @@ func TestList(t *testing.T) {
 	}
 	s := NewService(store)
 
-	got, err := s.List(ctx, 1, "")
+	got, err := s.List(ctx, 1, "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -758,11 +758,11 @@ func TestList(t *testing.T) {
 		t.Error("shows another project's entry")
 	}
 
-	got, err = s.List(ctx, 1, "preference")
+	got, err = s.List(ctx, 1, "preference", false)
 	if want := "#100 [preference, global] small diffs\n"; got != want || err != nil {
 		t.Errorf("by kind: %q, %v", got, err)
 	}
-	got, err = s.List(ctx, 0, "")
+	got, err = s.List(ctx, 0, "", false)
 	if want := "#100 [preference, global] small diffs\n"; got != want || err != nil {
 		t.Errorf("without a project: %q, %v", got, err)
 	}
@@ -773,25 +773,61 @@ func TestList(t *testing.T) {
 
 func TestListMarksStale(t *testing.T) {
 	root, m := staleEntry(t, "port is 80")
-	got, err := NewService(&fakeStore{found: []Memory{m}}).WithFiles(root, root).List(context.Background(), 1, "")
+	got, err := NewService(&fakeStore{found: []Memory{m}}).WithFiles(root, root).List(context.Background(), 1, "", false)
 	if want := "#2 [decision, may be stale] port is 80\n"; got != want || err != nil {
 		t.Errorf("list = %q, %v", got, err)
 	}
 }
 
+func TestListOnlyStale(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "a.go"), "a")
+	writeFile(t, filepath.Join(root, "b.go"), "b")
+	files, err := hashFiles(root, root, []string{"a.go", "b.go"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, b := files[0], files[1]
+	writeFile(t, filepath.Join(root, "a.go"), "edited")
+	store := &fakeStore{found: []Memory{
+		{ID: 5, ProjectID: 2, Kind: "decision", Content: "secret", Files: []File{a}},
+		{ID: 4, ProjectID: 1, Kind: KindFact, Content: "no files"},
+		{ID: 3, ProjectID: 1, Kind: KindFact, Content: "unchanged", Files: []File{b}},
+		{ID: 2, ProjectID: 1, Kind: "decision", Content: "port is 80", Files: []File{a, b}},
+		{ID: 1, ProjectID: 1, Kind: KindFact, Content: "host is local", Files: []File{a}},
+	}}
+	s := NewService(store).WithFiles(root, root)
+
+	first := "#2 [decision, may be stale] port is 80\n    files: a.go (changed), b.go\n"
+	second := "#1 [fact, may be stale] host is local\n    files: a.go (changed)\n"
+	got, err := s.List(ctx, 1, "", true)
+	if want := first + second; got != want || err != nil {
+		t.Errorf("stale = %q, %v", got, err)
+	}
+	got, err = s.List(ctx, 1, "decision", true)
+	if got != first || err != nil {
+		t.Errorf("by kind = %q, %v", got, err)
+	}
+	got, err = NewService(store).List(ctx, 1, "", true)
+	if got != "" || err != nil {
+		t.Errorf("without a root = %q, %v", got, err)
+	}
+}
+
 func TestListEmptyAndErrors(t *testing.T) {
 	ctx := context.Background()
-	if got, err := NewService(&fakeStore{}).List(ctx, 1, ""); got != "" || err != nil {
+	if got, err := NewService(&fakeStore{}).List(ctx, 1, "", false); got != "" || err != nil {
 		t.Errorf("no memories: got %q, %v", got, err)
 	}
-	if _, err := NewService(&fakeStore{}).List(ctx, -1, ""); err == nil {
+	if _, err := NewService(&fakeStore{}).List(ctx, -1, "", false); err == nil {
 		t.Error("negative project: want error")
 	}
-	if _, err := NewService(&fakeStore{}).List(ctx, 1, "todo"); err == nil || !strings.Contains(err.Error(), "unknown kind") {
+	if _, err := NewService(&fakeStore{}).List(ctx, 1, "todo", false); err == nil || !strings.Contains(err.Error(), "unknown kind") {
 		t.Errorf("unknown kind: %v", err)
 	}
 	boom := errors.New("boom")
-	if _, err := NewService(&fakeStore{err: boom}).List(ctx, 1, ""); !errors.Is(err, boom) {
+	if _, err := NewService(&fakeStore{err: boom}).List(ctx, 1, "", false); !errors.Is(err, boom) {
 		t.Errorf("error = %v", err)
 	}
 }

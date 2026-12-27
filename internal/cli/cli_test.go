@@ -286,6 +286,52 @@ func TestList(t *testing.T) {
 	}
 }
 
+func TestListStale(t *testing.T) {
+	isolate(t)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "a.go")
+	write := func(content string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(step, wantOut, wantErr string, args ...string) {
+		t.Helper()
+		if code, out, errOut := runIn(t, dir, args...); code != exitOK || out != wantOut || errOut != wantErr {
+			t.Errorf("%s: %d %q %q, want %q %q", step, code, out, errOut, wantOut, wantErr)
+		}
+	}
+	const none = "no stale memories found\n"
+	const stale = "#1 [fact, may be stale] port is 80\n    files: a.go (changed)\n"
+	save := []string{"remember", "--file", "a.go", "port is 80"}
+
+	write("one")
+	for _, args := range [][]string{save, {"remember", "tests need docker"}} {
+		if code, _, errOut := runIn(t, dir, args...); code != exitOK {
+			t.Fatalf("%q: %d %q", args, code, errOut)
+		}
+	}
+	check("nothing stale", "", none, "list", "--stale")
+	write("two")
+	check("after an edit", stale, "", "list", "--stale")
+	check("another kind", "", none, "list", "--stale", "--kind", "gotcha")
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	check("after deleting", stale, "", "list", "--stale")
+
+	write("two")
+	if code, _, errOut := runIn(t, dir, save...); code != exitOK {
+		t.Fatalf("save again: %d %q", code, errOut)
+	}
+	check("saved again", "", none, "list", "--stale")
+
+	if code, out, errOut := runIn(t, dir, "recall", "--stale", "port"); code != exitUsage || out != "" || errOut == "" {
+		t.Errorf("recall --stale: %d %q %q", code, out, errOut)
+	}
+}
+
 func TestPrune(t *testing.T) {
 	isolate(t)
 	one, two, broken := t.TempDir(), t.TempDir(), t.TempDir()

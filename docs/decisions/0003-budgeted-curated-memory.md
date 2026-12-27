@@ -154,6 +154,10 @@ stale from the start (tested), and needs git. Limits of the hash:
   and paths of at most 200 characters. Global memories have none, since a path
   means nothing in another project.
 
+**Amended 2026-12-27:** `inktrace list --stale` prints only the marked entries,
+each with its files, so a person can find and fix outdated ones. It only
+reports: nothing is superseded or erased on its own.
+
 ### Disk budget
 
 - Default cap 100 MB, enforced with SQLite's `max_page_count`. That is roughly

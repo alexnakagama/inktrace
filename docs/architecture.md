@@ -122,17 +122,19 @@ you -> CLI (doctor) -> setup (agents, binary) and workspace (database, project)
   characters. Global entries stay labelled `global`. No entry is marked stale,
   since a project can have several clones. `forget` does not reach other
   projects.
-- **list** (`inktrace list [--kind KIND]`, CLI only): prints every current
+- **list** (`inktrace list [--kind KIND] [--stale]`, CLI only): prints every current
   memory of the project and every global one as one-line titles with ids, newest
   first, with the labels of `recall` and no cap. `--kind` keeps one kind, and an
   unknown one is an error. Like `digest`, it does not register an unknown
   folder, which gets the global memories only. It is not in the usage log. With
-  nothing to show it prints `no memories found` to stderr.
+  nothing to show it prints `no memories found` to stderr. `--stale` keeps only
+  the entries with the stale mark, each followed by its files as in recall by id,
+  and with none it prints `no stale memories found` instead.
 - **stale mark:** recall, recall by id, the list, the digest and the similar-entries list
   hash the files of the entries they print again. If one differs or is gone, the
   entry is labelled, as in `#12 [decision, may be stale]`; a file that cannot be
   read does not count. The check reads the current working tree, so another branch
-  can show the mark. Saving the same text with its files again clears it.
+  can show the mark. Saving the same text, kind and files again clears it.
 - **recall by id** (`recall --id ID`; MCP: `id` instead of `query`): returns that
   one memory in full, then its files, marking each changed one, then who saved
   it, as in `saved by: claude-code, session S, at commit 0123456789ab`. Unknown

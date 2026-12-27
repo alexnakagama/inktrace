@@ -95,7 +95,7 @@ func Check(ctx context.Context, dir string) Status {
 
 // List lists the memories of the project of dir; see memory.Service.List. Like
 // Digest, it does not record an unknown project.
-func List(ctx context.Context, dir, kind string) (string, error) {
+func List(ctx context.Context, dir, kind string, onlyStale bool) (string, error) {
 	db, aliases, err := openDatabase(ctx, dir)
 	if err != nil {
 		return "", err
@@ -106,7 +106,7 @@ func List(ctx context.Context, dir, kind string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return newService(db, aliases, dir).List(ctx, id, kind)
+	return newService(db, aliases, dir).List(ctx, id, kind, onlyStale)
 }
 
 // Usage summarizes the logged digest and recall sizes; see

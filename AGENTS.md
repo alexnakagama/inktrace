@@ -14,6 +14,7 @@ shows up in every project, and `forget` erases it for all of them.
 result's project; it is CLI only and shows no "may be stale" marks.
 `inktrace list [--kind KIND]` prints every current memory of the project and the
 global ones as one-line titles, newest first, with no cap; it is CLI only.
+With `--stale` it prints only those marked "may be stale", each with its files.
 `inktrace digest` prints the session-start digest for a hook.
 `inktrace seed` only prints instructions for an agent to fill the project's
 memory from its docs and git history; the agent spends the tokens to read them.

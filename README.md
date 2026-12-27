@@ -130,6 +130,7 @@ inktrace remember --kind gotcha "Tests need INKTRACE_DB set to a scratch file"
 inktrace remember --file Makefile "make verify runs lint, test and build"
 inktrace recall "tests"
 inktrace list
+inktrace list --stale   # only memories whose files changed
 inktrace forget ID
 ```
 
@@ -142,6 +143,14 @@ inktrace forget ID
 - `inktrace recall --all-projects "words"` searches every project.
 
 `inktrace help` lists every command.
+
+`inktrace list --stale` shows each marked memory with its files and which of them
+changed; `inktrace recall --id ID` prints its full text. Then:
+
+- If it is wrong, replace it with `inktrace remember --supersedes ID`.
+- If it is useless, remove it with `inktrace forget ID`.
+- If it is still right, save the same text again with the same `--kind` and every
+  `--file`. This adds nothing and clears the mark.
 
 A memory belongs to the project of the current folder. Clones and worktrees of a
 repository share one project. If you move a repository that has no remote, run

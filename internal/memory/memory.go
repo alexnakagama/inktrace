@@ -738,9 +738,10 @@ func (s *Service) Digest(ctx context.Context, projectID int64) (string, error) {
 
 // List returns one title per line for every current memory of the project and
 // every global one, newest first, with no cap. kind limits it to one kind; ""
-// is every kind. Project id 0 gives the global entries only. It returns an empty
-// string when there is nothing to show, and it is not logged as usage.
-func (s *Service) List(ctx context.Context, projectID int64, kind string) (string, error) {
+// is every kind. onlyStale keeps only the entries whose files changed, each
+// followed by the line listing its files. Project id 0 gives the global entries
+// only. It returns an empty string when there is nothing to show, and it is not logged as usage.
+func (s *Service) List(ctx context.Context, projectID int64, kind string, onlyStale bool) (string, error) {
 	if projectID < 0 {
 		return "", errNoProject
 	}
@@ -758,8 +759,13 @@ func (s *Service) List(ctx context.Context, projectID int64, kind string) (strin
 	var out strings.Builder
 	for _, m := range found {
 		// The project filter is enforced here, whatever the store returns.
-		if visible(m, projectID) {
+		if !visible(m, projectID) {
+			continue
+		}
+		if !onlyStale {
 			out.WriteString(titleEntry(m, s.stale(m)))
+		} else if files, stale := s.fileLine(m); stale {
+			out.WriteString(titleEntry(m, true) + files)
 		}
 	}
 	return out.String(), nil

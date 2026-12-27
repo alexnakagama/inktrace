@@ -136,8 +136,12 @@ func TestList(t *testing.T) {
 		{"two", two, global + "#2 [fact] tests need docker\n"},
 		{"unknown", t.TempDir(), global},
 	} {
-		if got, err := List(ctx, tc.dir, ""); err != nil || got != tc.want {
+		if got, err := List(ctx, tc.dir, "", false); err != nil || got != tc.want {
 			t.Errorf("list %s: %q, %v, want %q", tc.name, got, err, tc.want)
+		}
+		// None of them names a file, so none can be stale.
+		if got, err := List(ctx, tc.dir, "", true); err != nil || got != "" {
+			t.Errorf("list stale %s: %q, %v", tc.name, got, err)
 		}
 	}
 
