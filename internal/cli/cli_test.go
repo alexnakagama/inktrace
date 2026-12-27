@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/alexnakagama/inktrace/internal/version"
 )
 
 // isolate keeps the user's database and git settings out of the test.
@@ -384,6 +386,19 @@ func TestProjectLink(t *testing.T) {
 	}
 }
 
+func TestVersion(t *testing.T) {
+	root := isolate(t)
+	want := "inktrace " + version.String() + "\n"
+	for _, arg := range []string{"version", "--version"} {
+		if code, out, errOut := runIn(t, root, arg); code != exitOK || out != want || errOut != "" {
+			t.Errorf("%s: %d %q %q, want %q", arg, code, out, errOut, want)
+		}
+	}
+	if _, err := os.Stat(os.Getenv("INKTRACE_DB")); !os.IsNotExist(err) {
+		t.Errorf("version opened the database: %v", err)
+	}
+}
+
 func TestErrors(t *testing.T) {
 	root := isolate(t)
 	for _, tt := range []struct {
@@ -392,6 +407,8 @@ func TestErrors(t *testing.T) {
 	}{
 		{nil, exitUsage},
 		{[]string{"compact"}, exitUsage},
+		{[]string{"version", "extra"}, exitUsage},
+		{[]string{"--version", "extra"}, exitUsage},
 		{[]string{"prune", "here"}, exitUsage},
 		{[]string{"project"}, exitUsage},
 		{[]string{"project", "list"}, exitUsage},

@@ -1,4 +1,4 @@
-.PHONY: build test fmt lint verify
+.PHONY: build test fmt lint verify dist
 
 build:
 	go build -o bin/inktrace ./cmd/inktrace
@@ -15,3 +15,6 @@ lint:
 	go vet ./...
 
 verify: lint test build
+
+dist:
+	./scripts/dist.sh

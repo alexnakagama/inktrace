@@ -1,0 +1,145 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/inktrace-logo-dark.svg">
+    <img src="assets/inktrace-logo.svg" alt="inktrace" width="360">
+  </picture>
+</p>
+
+inktrace is a local-first memory layer that lets different AI coding agents share
+what they learn about a project. Claude Code and Codex save and search short
+memories through MCP, and you can do the same from the command line. Everything
+stays in one SQLite database on your machine. inktrace never calls an LLM and
+needs no API key.
+
+It is early software.
+
+## Install
+
+With Go (1.27.5, or an older Go that can download that toolchain):
+
+```sh
+go install github.com/alexnakagama/inktrace/cmd/inktrace@latest
+```
+
+The binary goes to `$(go env GOPATH)/bin`, or `GOBIN` if set. That folder must be
+on your `PATH`.
+
+### From a release archive
+
+There are archives for Linux and macOS, on amd64 and arm64. Pick yours, then
+download it with the checksums and check it before unpacking:
+
+```sh
+archive=inktrace_linux_amd64.tar.gz   # or linux_arm64, darwin_amd64, darwin_arm64
+base=https://github.com/alexnakagama/inktrace/releases/latest/download
+curl -fLO "$base/$archive"
+curl -fLO "$base/checksums.txt"
+sha256sum -c --ignore-missing checksums.txt   # macOS: shasum -a 256 -c --ignore-missing checksums.txt
+```
+
+The check must print your archive's name followed by `OK`. Then unpack it and
+move the binary to a folder on your `PATH`, for example:
+
+```sh
+mkdir inktrace-release
+tar -xzf "$archive" -C inktrace-release
+mkdir -p ~/.local/bin
+mv inktrace-release/inktrace ~/.local/bin/
+```
+
+The macOS binaries are not signed, so Gatekeeper may block one downloaded with a
+browser. `go install` avoids this.
+
+`inktrace version` prints the version you are running.
+
+## Connect your agents
+
+Run once for each agent you use:
+
+```sh
+inktrace setup claude
+inktrace setup codex
+```
+
+This registers the MCP server (`inktrace mcp`) through the agent's own CLI, and
+adds a session-start hook that runs `inktrace digest`, so each session starts
+with a short list of what is already known. It prints what it added and is safe
+to run again.
+
+**Codex:** it skips a new or changed hook until you trust it. Run `/hooks` in
+Codex after `setup`. Until then the digest is missing, without an error.
+
+To do it by hand instead, see [AGENTS.md](AGENTS.md#connecting-agents).
+
+## Usage
+
+Agents use the `remember`, `recall` and `forget` tools. From a project folder,
+you can use the same memory yourself:
+
+```sh
+inktrace remember --kind gotcha "Tests need INKTRACE_DB set to a scratch file"
+inktrace remember --file Makefile "make verify runs lint, test and build"
+inktrace recall "tests"
+inktrace list
+inktrace forget ID
+```
+
+- Kinds are `decision`, `fact` (the default), `preference` and `gotcha`.
+- Flags go before the quoted text.
+- `--supersedes ID` replaces a memory that is no longer true.
+- `--file PATH` names a file the memory is about. The memory is marked "may be
+  stale" once that file changes.
+- `--global` makes a memory show up in every project.
+- `inktrace recall --all-projects "words"` searches every project.
+
+`inktrace help` lists every command.
+
+A memory belongs to the project of the current folder. Clones and worktrees of a
+repository share one project. If you move a repository that has no remote, run
+this in its new folder:
+
+```sh
+inktrace project link OLD_PATH
+```
+
+## Where your data lives
+
+The database is `~/.local/share/inktrace/inktrace.db`. Set `INKTRACE_DB` to use
+another file.
+
+Memories are stored as plain text, without encryption, so do not save secrets in
+them. What an agent recalls, and the session-start digest, become part of that
+agent's conversation and go wherever the agent sends it.
+
+`forget` really deletes, and forgetting a global memory removes it from every
+project. Superseded entries are erased 180 days later, on a save;
+`inktrace prune` erases all of them at once, in every project.
+
+## Limits
+
+Size limits:
+
+| What | Cap |
+| --- | --- |
+| One memory | 600 characters |
+| Session-start digest | 2,000 characters |
+| One `recall` | 3,000 characters |
+| Database | 100 MB |
+| Files named by one memory | 5, each inside the project and at most 1 MiB |
+
+`inktrace list` has no cap.
+
+What to expect:
+
+- It only knows what you or an agent chose to save.
+- Search matches keywords, so it can miss a memory worded differently.
+- "May be stale" means the file changed in any way, in the current working tree.
+- Both agents have delivered the digest and written through MCP in session tests,
+  but the hook files that `setup` writes, and Codex's `/hooks` step, have not been
+  tried in a real session. See [AGENTS.md](AGENTS.md#connecting-agents).
+- Windows is not supported.
+
+## License
+
+[MIT](LICENSE). Release archives include the licenses of the dependencies under
+`third_party/`.

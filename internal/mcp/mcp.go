@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/alexnakagama/inktrace/internal/version"
 	"github.com/alexnakagama/inktrace/internal/workspace"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -31,7 +32,7 @@ type forgetInput struct {
 // NewServer returns a server whose tools work on the memories of the project in
 // dir. Each call opens and closes the database, so a session holds nothing open.
 func NewServer(dir string) *sdk.Server {
-	s := sdk.NewServer(&sdk.Implementation{Name: "inktrace", Version: "dev"}, nil)
+	s := sdk.NewServer(&sdk.Implementation{Name: "inktrace", Version: version.String()}, nil)
 	addTool(s, dir, "remember",
 		"Save a lasting note about this project, shared with other coding agents: a decision, fact, preference or gotcha.",
 		func(ctx context.Context, ws *workspace.Workspace, in rememberInput) (string, error) {

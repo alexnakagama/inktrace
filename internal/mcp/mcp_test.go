@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/alexnakagama/inktrace/internal/memory"
+	"github.com/alexnakagama/inktrace/internal/version"
 	"github.com/alexnakagama/inktrace/internal/workspace"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -48,6 +49,14 @@ func connectAs(t *testing.T, dir, name string) *sdk.ClientSession {
 	}
 	t.Cleanup(func() { client.Close() })
 	return client
+}
+
+func TestServerReportsVersion(t *testing.T) {
+	isolate(t)
+	info := connect(t, t.TempDir()).InitializeResult().ServerInfo
+	if info.Version != version.String() {
+		t.Errorf("server version = %q, want %q", info.Version, version.String())
+	}
 }
 
 // call runs one tool and returns its text and whether it is a tool error.

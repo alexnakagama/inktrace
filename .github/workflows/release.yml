@@ -1,0 +1,33 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # Go reads the version from the tag
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: make verify
+      - run: make dist
+      - name: Check the binary's version
+        run: |
+          tar -xzf dist/inktrace_linux_amd64.tar.gz -C "$RUNNER_TEMP" inktrace
+          got=$("$RUNNER_TEMP/inktrace" version)
+          if [ "$got" != "inktrace $GITHUB_REF_NAME" ]; then
+            echo "binary prints '$got', want 'inktrace $GITHUB_REF_NAME'" >&2
+            exit 1
+          fi
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --draft --verify-tag --generate-notes

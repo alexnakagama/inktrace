@@ -24,6 +24,8 @@ all of them at once, in every project (`--dry-run` only counts them).
 After moving a repository without a remote, run
 `inktrace project link [--merge] OLD_PATH` in its new folder to get its memories
 back; `--merge` also keeps any saved there since the move.
+`inktrace version` (or `--version`) prints the version, which the MCP server also
+reports. See the [README](README.md) for installing; no release is tagged yet.
 
 ## Stack
 
@@ -42,6 +44,7 @@ back; `--merge` also keeps any saved there since the move.
 | Format | `make fmt` |
 | Lint (gofmt check, go vet) | `make lint` |
 | Lint, test and build | `make verify` |
+| Build release archives to `dist/` | `make dist` |
 
 Type checking happens as part of `make build` and `go vet`.
 
@@ -113,6 +116,24 @@ without an error.
 Neither hook file has been tried in a session as written, nor has `/hooks`: the
 session tests passed the hook in per-run settings and bypassed Codex's trust
 check.
+
+## Releasing
+
+The version comes from the git tag, which Go stamps into the binary; there is no
+number to edit. A dirty tree adds `+dirty`.
+
+1. Push `master` and wait for CI to pass on Linux and macOS.
+2. Tag the commit: `git tag vX.Y.Z`.
+3. Push the tag: `git push origin vX.Y.Z`. The release workflow runs
+   `make verify` and `make dist`, and creates a draft release.
+4. Download an archive from the draft and try it, with `INKTRACE_DB` set to a
+   scratch file.
+5. Publish the draft.
+
+Never move a pushed tag: the Go module proxy caches it. Fix a mistake with a new
+patch version.
+
+Neither workflow has run on GitHub yet.
 
 ## Hard rules
 

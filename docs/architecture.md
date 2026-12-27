@@ -22,18 +22,19 @@ you -> CLI (setup) -> setup -> agent CLI and hook file
 | Package | Responsibility |
 | --- | --- |
 | `cmd/inktrace` | Entry point; calls `cli` |
-| `internal/cli` | Parses `remember`, `recall`, `list`, `forget`, `digest`, `prune`, `usage`, `project link` and `setup`; starts the server for `mcp` |
+| `internal/cli` | Parses `remember`, `recall`, `list`, `forget`, `digest`, `prune`, `usage`, `project link`, `setup` and `version`; starts the server for `mcp` |
 | `internal/mcp` | `remember`, `recall` and `forget` as MCP tools over stdio, answering in plain text |
 | `internal/setup` | Registers the MCP server with an agent and adds the digest hook to its hook file; no database |
 | `internal/workspace` | Picks the database file and binds it to the project of one directory |
 | `internal/memory` | Core rules: kinds, size limits, recall budget, duplicates and similar entries, scopes and project filter, file hashes and the stale mark, usage log and its summary |
 | `internal/project` | Finds the aliases of the directory: path, git common directory, `origin` URL without credentials; the path is also the root for a memory's files |
+| `internal/version` | The version Go stamped into the binary, or `dev`; used by `cli` and `mcp` |
 | `internal/store` | SQLite schema, full-text search, resolves aliases to a permanent project id, 100 MB cap |
 
 ### Data flow
 
 - **every command or tool call except `digest`, `list`, `prune`, `usage`,
-  `project link`, `setup` and `recall --all-projects`:**
+  `project link`, `setup`, `version` and `recall --all-projects`:**
   `project` collects the aliases and `store` resolves them to one project id, creating the project on first use. Aliases of different
   projects, or a changed `origin`, make it fail. The directory is the current one
   for the CLI, and the server's starting folder for MCP, which opens and closes

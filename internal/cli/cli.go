@@ -13,6 +13,7 @@ import (
 
 	"github.com/alexnakagama/inktrace/internal/mcp"
 	"github.com/alexnakagama/inktrace/internal/setup"
+	"github.com/alexnakagama/inktrace/internal/version"
 	"github.com/alexnakagama/inktrace/internal/workspace"
 )
 
@@ -34,6 +35,7 @@ Usage:
   inktrace project link [--merge] OLD_PATH
       give this moved folder the memories saved at its old path
   inktrace setup claude|codex    connect an agent: the MCP server and the digest hook
+  inktrace version    print the version; --version does the same
 
 --file names a file the memory is about, up to 5 times; recall and digest mark
 the memory "may be stale" once one of them changes. recall --all-projects does
@@ -94,7 +96,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		}
 		args = args[1:]
 		flags.BoolVar(&merge, "merge", false, "")
-	case "forget", "mcp", "digest", "usage", "setup":
+	case "forget", "mcp", "digest", "usage", "setup", "version", "--version":
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, usage)
 		return exitOK
@@ -111,7 +113,8 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 	switch {
-	case command == "mcp" || command == "digest" || command == "list" || command == "prune" || command == "usage":
+	case command == "mcp" || command == "digest" || command == "list" || command == "prune" || command == "usage" ||
+		command == "version" || command == "--version":
 		if flags.NArg() != 0 {
 			fmt.Fprintf(stderr, "inktrace: %s takes no arguments\n\n%s", command, usage)
 			return exitUsage
@@ -148,6 +151,8 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 
 	var err error
 	switch {
+	case command == "version" || command == "--version":
+		fmt.Fprintf(stdout, "inktrace %s\n", version.String())
 	case command == "prune":
 		// Pruning covers every project, so it does not look for the current one.
 		err = prune(ctx, dryRun, stdout)
