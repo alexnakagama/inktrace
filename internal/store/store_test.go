@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1083,6 +1084,83 @@ func TestGet(t *testing.T) {
 		}
 		if err != nil || got.ID != tt.id || got.Content != tt.want {
 			t.Errorf("%s: %+v, %v", name, got, err)
+		}
+	}
+}
+
+func TestSearchAll(t *testing.T) {
+	ctx := context.Background()
+	db := openTest(t, filepath.Join(t.TempDir(), "t.db"))
+	alias := func(kind, value string) project.Alias { return project.Alias{Kind: kind, Value: value} }
+	resolve := func(aliases ...project.Alias) int64 {
+		t.Helper()
+		id, err := db.ResolveProject(ctx, aliases)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	origin := alias(project.KindOrigin, "host/a")
+	a := resolve(alias(project.KindGitDir, "/a/.git"), alias(project.KindPath, "/a"), origin)
+	resolve(alias(project.KindPath, "/a2"), origin) // a later clone of a
+	b := resolve(alias(project.KindGitDir, "/b/.git"), alias(project.KindOrigin, "host/b"))
+	c := resolve(alias(project.KindOrigin, "host/c"))
+	bare := addProject(t, db)
+
+	want := map[int64]string{
+		remember(t, db, a, "shared word in a"):       "/a2",
+		remember(t, db, b, "shared word in b"):       "/b/.git",
+		remember(t, db, c, "shared word in c"):       "host/c",
+		remember(t, db, bare, "shared word unnamed"): fmt.Sprintf("project %d", bare),
+	}
+	global, err := memory.NewService(db).Remember(ctx,
+		memory.Memory{Scope: memory.ScopeGlobal, ProjectID: a, Content: "shared word everywhere"}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want[global.ID] = ""
+	old := remember(t, db, a, "shared word outdated")
+	next := newMemory(a, "next", "replacement")
+	if _, err := db.Replace(ctx, next, old); err != nil {
+		t.Fatal(err)
+	}
+
+	found, err := db.SearchAll(ctx, "shared word", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[int64]string{}
+	for _, m := range found {
+		got[m.ID] = m.Project
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("projects by id = %v, want %v", got, want)
+	}
+	if limited, err := db.SearchAll(ctx, "shared", 2); err != nil || len(limited) != 2 {
+		t.Errorf("limit 2 gave %d entries, %v", len(limited), err)
+	}
+	if none, err := db.SearchAll(ctx, "?!", 10); err != nil || len(none) != 0 {
+		t.Errorf("wordless query gave %v, %v", none, err)
+	}
+
+	for id, name := range want {
+		if m, err := db.GetAny(ctx, id); err != nil || m.Project != name {
+			t.Errorf("GetAny(%d) = %q, %v, want %q", id, m.Project, err, name)
+		}
+	}
+}
+
+func TestGetAnyMissing(t *testing.T) {
+	ctx := context.Background()
+	db := openTest(t, filepath.Join(t.TempDir(), "t.db"))
+	mine := addProject(t, db)
+	old := remember(t, db, mine, "outdated")
+	if _, err := db.Replace(ctx, newMemory(mine, "next", "replacement"), old); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []int64{old, 999} {
+		if _, err := db.GetAny(ctx, id); !errors.Is(err, memory.ErrNotFound) {
+			t.Errorf("GetAny(%d) error = %v, want ErrNotFound", id, err)
 		}
 	}
 }

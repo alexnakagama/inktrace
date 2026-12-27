@@ -51,6 +51,47 @@ func TestProjectsStaySeparate(t *testing.T) {
 	}
 }
 
+func TestAllProjects(t *testing.T) {
+	root := isolate(t)
+	one, two, broken := filepath.Join(root, "one"), filepath.Join(root, "two"), filepath.Join(root, "broken")
+	for _, dir := range []string{one, two, broken} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Project detection fails here, and the search must not need it.
+	if err := os.WriteFile(filepath.Join(broken, ".git"), []byte("gitdir: missing\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct {
+		dir  string
+		args []string
+	}{
+		{one, []string{"remember", "token lives in vault"}},
+		{two, []string{"remember", "token of the second project"}},
+	} {
+		if code, _, errOut := runIn(t, step.dir, step.args...); code != exitOK {
+			t.Fatalf("%q: %d %q", step.args, code, errOut)
+		}
+	}
+
+	code, out, errOut := runIn(t, broken, "recall", "--all-projects", "token")
+	wants := []string{
+		"#1 [fact, " + one + "] token lives in vault\n",
+		"#2 [fact, " + two + "] token of the second project\n",
+	}
+	if code != exitOK || errOut != "" || len(out) != len(wants[0])+len(wants[1]) ||
+		!strings.Contains(out, wants[0]) || !strings.Contains(out, wants[1]) {
+		t.Errorf("recall: %d %q %q, want %q", code, out, errOut, wants)
+	}
+	if code, out, errOut := runIn(t, broken, "recall", "--all-projects", "--id", "2"); code != exitOK || out != wants[1] {
+		t.Errorf("recall --id: %d %q %q, want %q", code, out, errOut, wants[1])
+	}
+	if code, out, errOut := runIn(t, broken, "recall", "--all-projects", "nothing"); code != exitOK || out != "" || errOut != "no memories found\n" {
+		t.Errorf("no match: %d %q %q", code, out, errOut)
+	}
+}
+
 func TestGlobal(t *testing.T) {
 	isolate(t)
 	one, two := t.TempDir(), t.TempDir()
@@ -322,6 +363,12 @@ func TestErrors(t *testing.T) {
 		{[]string{"forget", "1"}, exitError},
 		{[]string{"remember"}, exitUsage},
 		{[]string{"recall", "--global", "x"}, exitUsage},
+		{[]string{"recall", "--all-projects"}, exitUsage},
+		{[]string{"recall", "--all-projects", "--id", "1", "x"}, exitUsage},
+		{[]string{"recall", "--all-projects", "--id", "1"}, exitError},
+		{[]string{"forget", "--all-projects", "1"}, exitUsage},
+		{[]string{"remember", "--all-projects", "x"}, exitUsage},
+		{[]string{"digest", "--all-projects"}, exitUsage},
 		{[]string{"recall", "--id"}, exitUsage},
 		{[]string{"recall", "--id", "0"}, exitUsage},
 		{[]string{"recall", "--id", "one"}, exitUsage},

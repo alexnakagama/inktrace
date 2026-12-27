@@ -20,6 +20,7 @@ import (
 	sqlite3 "modernc.org/sqlite/lib"
 
 	"github.com/alexnakagama/inktrace/internal/memory"
+	"github.com/alexnakagama/inktrace/internal/project"
 )
 
 //go:embed schema.sql
@@ -516,12 +517,64 @@ func (d *DB) Recent(ctx context.Context, projectID int64, kinds []string, limit 
 	return found, nil
 }
 
+// SearchAll is Search across every project, naming the project of each entry.
+func (d *DB) SearchAll(ctx context.Context, query string, limit int) ([]memory.Memory, error) {
+	expression := strings.Join(quotedWords(query, 1), " ")
+	if expression == "" || limit <= 0 {
+		return nil, nil
+	}
+	found, err := d.queryAny(ctx, `
+		FROM memories_fts
+		JOIN memories m ON m.id = memories_fts.rowid
+		WHERE memories_fts MATCH ? AND m.superseded_by IS NULL
+		ORDER BY memories_fts.rank, m.id DESC
+		LIMIT ?`, expression, limit)
+	if err != nil {
+		return nil, fmt.Errorf("search all memories: %w", err)
+	}
+	return found, nil
+}
+
+// GetAny is Get across every project, returning memory.ErrNotFound if no current
+// memory has that id.
+func (d *DB) GetAny(ctx context.Context, id int64) (memory.Memory, error) {
+	found, err := d.queryAny(ctx, `
+		FROM memories m
+		WHERE m.id = ? AND m.superseded_by IS NULL`, id)
+	if err != nil {
+		return memory.Memory{}, fmt.Errorf("get memory: %w", err)
+	}
+	if len(found) == 0 {
+		return memory.Memory{}, memory.ErrNotFound
+	}
+	return found[0], nil
+}
+
+// queryAny selects from a table named m, not limited to a project, and sets
+// Project on each entry: the latest path of its project, else its git directory,
+// else its origin.
+func (d *DB) queryAny(ctx context.Context, from string, args ...any) ([]memory.Memory, error) {
+	rows, err := d.db.QueryContext(ctx, `
+		SELECT `+memoryColumns+`,
+			CASE WHEN m.project_id IS NULL THEN '' ELSE COALESCE((
+				SELECT a.value FROM project_aliases a
+				WHERE a.project_id = m.project_id
+				ORDER BY CASE a.kind WHEN ? THEN 0 WHEN ? THEN 1 ELSE 2 END, a.rowid DESC
+				LIMIT 1), 'project ' || m.project_id) END
+		`+from, append([]any{project.KindPath, project.KindGitDir}, args...)...)
+	if err != nil {
+		return nil, err
+	}
+	return scanMemories(rows, func(m *memory.Memory) any { return &m.Project })
+}
+
 // memoryColumns are the columns scanMemories reads, from a table named m.
 const memoryColumns = `m.id, m.uid, m.scope, COALESCE(m.project_id, 0), m.kind, m.content,
 	m.agent, m.session, m."commit", m.files, m.file_hashes, m.created_at`
 
-// scanMemories reads every row and closes rows.
-func scanMemories(rows *sql.Rows) ([]memory.Memory, error) {
+// scanMemories reads every row and closes rows. Each extra names the field that
+// receives one more column, after memoryColumns.
+func scanMemories(rows *sql.Rows, extra ...func(*memory.Memory) any) ([]memory.Memory, error) {
 	defer rows.Close()
 
 	var found []memory.Memory
@@ -529,8 +582,12 @@ func scanMemories(rows *sql.Rows) ([]memory.Memory, error) {
 		var m memory.Memory
 		var files, hashes string
 		var created int64
-		if err := rows.Scan(&m.ID, &m.UID, &m.Scope, &m.ProjectID, &m.Kind, &m.Content,
-			&m.Agent, &m.Session, &m.Commit, &files, &hashes, &created); err != nil {
+		dest := []any{&m.ID, &m.UID, &m.Scope, &m.ProjectID, &m.Kind, &m.Content,
+			&m.Agent, &m.Session, &m.Commit, &files, &hashes, &created}
+		for _, field := range extra {
+			dest = append(dest, field(&m))
+		}
+		if err := rows.Scan(dest...); err != nil {
 			return nil, err
 		}
 		var err error

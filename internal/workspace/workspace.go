@@ -64,6 +64,28 @@ func Prune(ctx context.Context, dryRun bool) (int, error) {
 	return memory.NewService(db).Prune(ctx, dryRun)
 }
 
+// RecallAll searches the memories of every project; see
+// memory.Service.RecallAll. Like Prune, it needs no project.
+func RecallAll(ctx context.Context, query string) (string, error) {
+	db, err := openStore(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer db.Close()
+	return memory.NewService(db).RecallAll(ctx, query)
+}
+
+// RecallAllID returns one memory of any project in full; see
+// memory.Service.RecallAllID.
+func RecallAllID(ctx context.Context, id int64) (string, error) {
+	db, err := openStore(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer db.Close()
+	return memory.NewService(db).RecallAllID(ctx, id)
+}
+
 // LinkProject gives the project of dir the memories saved at oldPath, where its
 // folder was before being moved; see store.DB.LinkProject. It must not record
 // dir first, so it does not use Open.

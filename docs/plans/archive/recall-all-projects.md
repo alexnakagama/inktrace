@@ -1,3 +1,5 @@
+Status: done 2026-12-26
+
 # Recall across all projects
 
 **Goal:** `inktrace recall --all-projects "words"` searches the memories of every

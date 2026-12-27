@@ -138,6 +138,9 @@ Rules:
 - The digest and `recall` return the current project plus global memories,
   labelled as global. Other projects need an explicit `--all-projects`, with each
   result labelled.
+  **Amended 2026-12-26:** `--all-projects` exists in the CLI only, so the MCP
+  tools cannot reach other projects. Its results carry no "may be stale" mark: a
+  project can have several clones, so which files to compare is unclear.
 - Only a global memory can supersede a global one. A global memory can also
   supersede one of the current project's.
 - `forget` erases a global memory from any project, for all of them, with no

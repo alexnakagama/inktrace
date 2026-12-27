@@ -40,6 +40,8 @@ const (
 const (
 	searchLimit = 50
 	titleChars  = 80
+	// projectChars is the most characters a project's name takes in a label.
+	projectChars = 80
 )
 
 // The digest starts with the newest entries of digestFirstKinds, at most
@@ -68,10 +70,12 @@ var kinds = []string{"decision", KindFact, "preference", "gotcha"}
 
 // Memory is one saved entry. Zero values mean "not known".
 type Memory struct {
-	ID           int64
-	UID          string
-	Scope        string
-	ProjectID    int64
+	ID        int64
+	UID       string
+	Scope     string
+	ProjectID int64
+	// Project names the project, set only by lookups across all projects.
+	Project      string
 	Kind         string
 	Content      string
 	Agent        string
@@ -104,6 +108,9 @@ var ErrNotFound = errors.New("memory not found")
 // SetFiles replaces the files of a current memory of the project, and reports
 // false if it has none with that id, as for a global one.
 //
+// SearchAll and GetAny are Search and Get across every project. They alone set
+// Project on the entries they return.
+//
 // Purge erases the entries of every project that were superseded before the
 // given time, or all superseded ones if it is zero, and returns how many. With
 // dryRun it only counts them.
@@ -111,6 +118,8 @@ type Store interface {
 	Add(ctx context.Context, m Memory) (int64, error)
 	Search(ctx context.Context, projectID int64, query string, limit int) ([]Memory, error)
 	Get(ctx context.Context, projectID, id int64) (Memory, error)
+	SearchAll(ctx context.Context, query string, limit int) ([]Memory, error)
+	GetAny(ctx context.Context, id int64) (Memory, error)
 	Delete(ctx context.Context, projectID, id int64) error
 	Replace(ctx context.Context, m Memory, oldID int64) (int64, error)
 	Supersede(ctx context.Context, projectID, oldID, newID int64) error
@@ -377,22 +386,47 @@ func (s *Service) Recall(ctx context.Context, projectID int64, query string) (st
 	if projectID <= 0 {
 		return "", errNoProject
 	}
-	query = strings.TrimSpace(query)
-	if query == "" {
-		return "", errors.New("search text is empty")
+	query, err := searchText(query)
+	if err != nil {
+		return "", err
 	}
 	found, err := s.store.Search(ctx, projectID, query, searchLimit)
 	if err != nil {
 		return "", fmt.Errorf("recall: %w", err)
 	}
+	// The project filter is enforced here, whatever the store returns.
+	found = slices.DeleteFunc(found, func(m Memory) bool { return !visible(m, projectID) })
+	return s.recallText(found), nil
+}
 
+// RecallAll is Recall across every project, naming the project of each entry.
+// No entry is marked stale: a project can have several clones, so which files
+// to compare is unclear.
+func (s *Service) RecallAll(ctx context.Context, query string) (string, error) {
+	query, err := searchText(query)
+	if err != nil {
+		return "", err
+	}
+	found, err := s.store.SearchAll(ctx, query, searchLimit)
+	if err != nil {
+		return "", fmt.Errorf("recall: %w", err)
+	}
+	return s.WithFiles("", "").recallText(found), nil
+}
+
+func searchText(query string) (string, error) {
+	query = strings.TrimSpace(query)
+	if query == "" {
+		return "", errors.New("search text is empty")
+	}
+	return query, nil
+}
+
+// recallText writes the entries of found that fit in MaxRecallChars.
+func (s *Service) recallText(found []Memory) string {
 	var out strings.Builder
 	used, full := 0, true
 	for _, m := range found {
-		// The project filter is enforced here, whatever the store returns.
-		if !visible(m, projectID) {
-			continue
-		}
 		var entry string
 		stale := s.stale(m)
 		if full {
@@ -409,7 +443,7 @@ func (s *Service) Recall(ctx context.Context, projectID int64, query string) (st
 		used += n
 		out.WriteString(entry)
 	}
-	return out.String(), nil
+	return out.String()
 }
 
 // RecallID returns one current memory of the project, or a global one, in full,
@@ -418,8 +452,8 @@ func (s *Service) RecallID(ctx context.Context, projectID, id int64) (string, er
 	if projectID <= 0 {
 		return "", errNoProject
 	}
-	if id <= 0 {
-		return "", fmt.Errorf("recall: invalid id %d", id)
+	if err := checkID(id); err != nil {
+		return "", err
 	}
 	m, err := s.store.Get(ctx, projectID, id)
 	// The project filter is enforced here, whatever the store returns.
@@ -429,13 +463,38 @@ func (s *Service) RecallID(ctx context.Context, projectID, id int64) (string, er
 	if err != nil {
 		return "", fmt.Errorf("recall #%d: %w", id, err)
 	}
+	return s.entryText(m), nil
+}
+
+// RecallAllID is RecallID across every project, naming the project of the entry
+// and, as RecallAll, marking nothing stale.
+func (s *Service) RecallAllID(ctx context.Context, id int64) (string, error) {
+	if err := checkID(id); err != nil {
+		return "", err
+	}
+	m, err := s.store.GetAny(ctx, id)
+	if err != nil {
+		return "", fmt.Errorf("recall #%d: %w", id, err)
+	}
+	return s.WithFiles("", "").entryText(m), nil
+}
+
+func checkID(id int64) error {
+	if id <= 0 {
+		return fmt.Errorf("recall: invalid id %d", id)
+	}
+	return nil
+}
+
+// entryText is one entry in full and its files, cut to MaxRecallChars.
+func (s *Service) entryText(m Memory) string {
 	files, stale := s.fileLine(m)
 	entry := fullEntry(m, stale)
 	// Only content that is mostly line breaks, which are indented, is cut here.
 	if r, room := []rune(entry), MaxRecallChars-utf8.RuneCountInString(files); len(r) > room {
 		entry = string(r[:room-2]) + "…\n"
 	}
-	return entry + files, nil
+	return entry + files
 }
 
 // stale reports whether any file of m changed since it was saved.
@@ -535,11 +594,24 @@ func titleEntry(m Memory, stale bool) string {
 	return fmt.Sprintf("#%d [%s] %s\n", m.ID, label(m, stale), title)
 }
 
+// projectName keeps a project's name on one line and keeps only its end, the
+// telling part of a path, so that it cannot use up the output.
+func projectName(name string) string {
+	name = strings.Join(strings.Fields(name), " ")
+	if r := []rune(name); len(r) > projectChars {
+		name = "…" + string(r[len(r)-projectChars+1:])
+	}
+	return name
+}
+
 // label is what an entry shows in brackets.
 func label(m Memory, stale bool) string {
 	out := m.Kind
 	if m.Scope == ScopeGlobal {
 		out += ", global"
+	}
+	if name := projectName(m.Project); name != "" {
+		out += ", " + name
 	}
 	if stale {
 		out += ", may be stale"

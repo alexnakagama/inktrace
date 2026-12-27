@@ -22,6 +22,8 @@ Usage:
                     [--file PATH]... "text"
   inktrace recall "words"
   inktrace recall --id ID
+  inktrace recall --all-projects "words"    search every project, naming each one
+  inktrace recall --all-projects --id ID
   inktrace forget ID
   inktrace mcp    serve these three to agents, over stdin and stdout
   inktrace digest    print a short list of memories, for a session-start hook
@@ -30,7 +32,8 @@ Usage:
       give this moved folder the memories saved at its old path
 
 --file names a file the memory is about, up to 5 times; recall and digest mark
-the memory "may be stale" once one of them changes.
+the memory "may be stale" once one of them changes. recall --all-projects does
+not show these marks.
 
 Memories belong to the project of the current directory. Those saved with
 --global show up in every project, and forget erases them for all. The database is
@@ -55,7 +58,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet(command, flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	var kind string
-	var global, dryRun, merge bool
+	var global, dryRun, merge, allProjects bool
 	var supersedes, id int64
 	var files []string
 	idFlag := func(target *int64) func(string) error {
@@ -75,6 +78,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		})
 	case "recall":
 		flags.Func("id", "", idFlag(&id))
+		flags.BoolVar(&allProjects, "all-projects", false, "")
 	case "prune":
 		flags.BoolVar(&dryRun, "dry-run", false, "")
 	case "project":
@@ -132,12 +136,14 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 
 	var err error
-	switch command {
-	case "prune":
+	switch {
+	case command == "prune":
 		// Pruning covers every project, so it does not look for the current one.
 		err = prune(ctx, dryRun, stdout)
-	case "project":
+	case command == "project":
 		err = link(ctx, flags.Arg(0), merge, stdout)
+	case command == "recall" && allProjects:
+		err = recallAll(ctx, strings.Join(flags.Args(), " "), id, stdout, stderr)
 	default:
 		err = run(ctx, command, kind, strings.Join(flags.Args(), " "), global, supersedes, id, files, stdout, stderr)
 	}
@@ -239,10 +245,33 @@ func run(ctx context.Context, command, kind, text string, global bool, supersede
 	if err != nil {
 		return err
 	}
+	return writeFound(found, stdout, stderr)
+}
+
+// recallAll is recall across every project, so it does not look for the current
+// one.
+func recallAll(ctx context.Context, query string, id int64, stdout, stderr io.Writer) error {
+	if id != 0 {
+		entry, err := workspace.RecallAllID(ctx, id)
+		if err != nil {
+			return err
+		}
+		_, err = io.WriteString(stdout, entry)
+		return err
+	}
+	found, err := workspace.RecallAll(ctx, query)
+	if err != nil {
+		return err
+	}
+	return writeFound(found, stdout, stderr)
+}
+
+// writeFound prints the result of a search.
+func writeFound(found string, stdout, stderr io.Writer) error {
 	if found == "" {
 		fmt.Fprintln(stderr, "no memories found")
 		return nil
 	}
-	_, err = io.WriteString(stdout, found)
+	_, err := io.WriteString(stdout, found)
 	return err
 }

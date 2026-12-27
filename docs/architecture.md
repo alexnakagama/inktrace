@@ -3,7 +3,8 @@
 ## Today
 
 The CLI and the MCP server can save, search, replace and erase the memories of the
-current project and the global ones, and marks a memory whose files changed. The CLI also prints the session-start digest,
+current project and the global ones, and marks a memory whose files changed. The
+CLI also searches every project on request, prints the session-start digest,
 prunes superseded entries and relinks a moved folder to its memories.
 Budgets and isolation rules are in
 [decision 0003](decisions/0003-budgeted-curated-memory.md).
@@ -26,7 +27,8 @@ agents --------> MCP --/       \--> project (which project is this?)
 
 ### Data flow
 
-- **every command or tool call except `digest`, `prune` and `project link`:**
+- **every command or tool call except `digest`, `prune`, `project link` and
+  `recall --all-projects`:**
   `project` collects the aliases and `store` resolves them to one project id, creating the project on first use. Aliases of different
   projects, or a changed `origin`, make it fail. The directory is the current one
   for the CLI, and the server's starting folder for MCP, which opens and closes
@@ -77,6 +79,16 @@ agents --------> MCP --/       \--> project (which project is this?)
   that contain every word; `memory` keeps at most 3,000 characters, full entries
   first and then titles. Global entries are labelled, as in
   `#12 [preference, global]`.
+- **recall across projects** (`recall --all-projects "words"` or
+  `recall --all-projects --id ID`, CLI only): searches the current memories of
+  every project, best matches first, with the limits of `recall`, or returns one
+  of them in full. It works from any folder and neither detects nor records the
+  current project. Each project entry is labelled with its project, as in
+  `#3 [gotcha, /home/me/api]`: the most recently recorded path, else the git
+  directory, else the `origin` URL, on one line and cut to its last 80
+  characters. Global entries stay labelled `global`. No entry is marked stale,
+  since a project can have several clones. `forget` does not reach other
+  projects.
 - **stale mark:** recall, recall by id, the digest and the similar-entries list
   hash the files of the entries they print again. If one differs or is gone, the
   entry is labelled, as in `#12 [decision, may be stale]`; a file that cannot be
@@ -121,12 +133,6 @@ same order.
 `superseded_at` starts the 180 days. Entries already superseded when the column
 was added got the time of that upgrade. Entries superseded later by an older
 binary have none, so only `prune` erases them.
-
-## Planned
-
-Nothing in this section exists yet.
-
-- `--all-projects`
 
 ## Agents
 
