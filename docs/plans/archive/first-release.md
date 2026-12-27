@@ -1,3 +1,4 @@
+Status: done 2026-12-27, released as v0.1.1 (the v0.1.0 workflow failed at `make dist`)
 # First release (v0.1.0)
 **Goal:** anyone can install inktrace on Linux or macOS from a tagged GitHub release or `go install`, and tell which version they run.
 **ADR:** [0003](../../decisions/0003-budgeted-curated-memory.md) (follow-up "Plan the first release"); no new ADR.
