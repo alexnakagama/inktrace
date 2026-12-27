@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -83,17 +84,18 @@ func TestAllProjects(t *testing.T) {
 		}
 	}
 
+	// Temporary paths can exceed the cap on a project's name (they do on
+	// macOS), which keeps only its end.
+	first := regexp.MustCompile(`(?m)^#1 \[fact, [^\]]*/one\] token lives in vault\n`)
+	second := regexp.MustCompile(`(?m)^#2 \[fact, [^\]]*/two\] token of the second project\n`)
 	code, out, errOut := runIn(t, broken, "recall", "--all-projects", "token")
-	wants := []string{
-		"#1 [fact, " + one + "] token lives in vault\n",
-		"#2 [fact, " + two + "] token of the second project\n",
+	if code != exitOK || errOut != "" || strings.Count(out, "\n") != 2 ||
+		!first.MatchString(out) || !second.MatchString(out) {
+		t.Errorf("recall: %d %q %q", code, out, errOut)
 	}
-	if code != exitOK || errOut != "" || len(out) != len(wants[0])+len(wants[1]) ||
-		!strings.Contains(out, wants[0]) || !strings.Contains(out, wants[1]) {
-		t.Errorf("recall: %d %q %q, want %q", code, out, errOut, wants)
-	}
-	if code, out, errOut := runIn(t, broken, "recall", "--all-projects", "--id", "2"); code != exitOK || out != wants[1] {
-		t.Errorf("recall --id: %d %q %q, want %q", code, out, errOut, wants[1])
+	if code, out, errOut := runIn(t, broken, "recall", "--all-projects", "--id", "2"); code != exitOK ||
+		strings.Count(out, "\n") != 1 || !second.MatchString(out) {
+		t.Errorf("recall --id: %d %q %q", code, out, errOut)
 	}
 	if code, out, errOut := runIn(t, broken, "recall", "--all-projects", "nothing"); code != exitOK || out != "" || errOut != "no memories found\n" {
 		t.Errorf("no match: %d %q %q", code, out, errOut)

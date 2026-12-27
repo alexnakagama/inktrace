@@ -137,7 +137,7 @@ number to edit. A dirty tree adds `+dirty`.
 Never move a pushed tag: the Go module proxy caches it. Fix a mistake with a new
 patch version.
 
-Neither workflow has run on GitHub yet.
+The release workflow has not run on GitHub yet.
 
 ## Hard rules
 
