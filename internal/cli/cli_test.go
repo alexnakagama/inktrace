@@ -721,3 +721,18 @@ func TestImportSkippedProject(t *testing.T) {
 		t.Errorf("import: %d %q %q, want %q %q", code, out, errOut, want, wantErr)
 	}
 }
+
+func TestSeed(t *testing.T) {
+	isolate(t)
+	dir := t.TempDir()
+
+	if code, out, errOut := runIn(t, dir, "seed"); code != 0 || out != memory.SeedText || errOut != "" {
+		t.Errorf("seed: %d %q %q", code, out, errOut)
+	}
+	if code, out, errOut := runIn(t, dir, "seed", "now"); code != 2 || out != "" || !strings.Contains(errOut, "seed takes no arguments") {
+		t.Errorf("seed now: %d %q %q", code, out, errOut)
+	}
+	if _, err := os.Stat(os.Getenv("INKTRACE_DB")); !os.IsNotExist(err) {
+		t.Errorf("seed touched the database: %v", err)
+	}
+}

@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/alexnakagama/inktrace/internal/mcp"
+	"github.com/alexnakagama/inktrace/internal/memory"
 	"github.com/alexnakagama/inktrace/internal/setup"
 	"github.com/alexnakagama/inktrace/internal/version"
 	"github.com/alexnakagama/inktrace/internal/workspace"
@@ -30,6 +31,7 @@ Usage:
   inktrace forget ID
   inktrace mcp    serve these three to agents, over stdin and stdout
   inktrace digest    print a short list of memories, for a session-start hook
+  inktrace seed    print instructions for an agent to fill this project's memory
   inktrace export FILE    write the memories of all projects to a new JSON file
   inktrace import [--dry-run] FILE    merge an exported file; only import files you trust
   inktrace prune [--dry-run]    erase the superseded entries of all projects
@@ -99,7 +101,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		}
 		args = args[1:]
 		flags.BoolVar(&merge, "merge", false, "")
-	case "forget", "export", "mcp", "digest", "usage", "setup", "doctor", "version", "--version":
+	case "forget", "export", "mcp", "digest", "seed", "usage", "setup", "doctor", "version", "--version":
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, usage)
 		return exitOK
@@ -116,7 +118,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 	switch {
-	case command == "mcp" || command == "digest" || command == "list" || command == "prune" || command == "usage" ||
+	case command == "mcp" || command == "digest" || command == "list" || command == "prune" || command == "usage" || command == "seed" ||
 		command == "doctor" || command == "version" || command == "--version":
 		if flags.NArg() != 0 {
 			fmt.Fprintf(stderr, "inktrace: %s takes no arguments\n\n%s", command, usage)
@@ -161,6 +163,9 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	switch {
 	case command == "version" || command == "--version":
 		fmt.Fprintf(stdout, "inktrace %s\n", version.String())
+	case command == "seed":
+		// Seed only prints text, so it works where the database cannot be written.
+		fmt.Fprint(stdout, memory.SeedText)
 	case command == "prune":
 		// Pruning covers every project, so it does not look for the current one.
 		err = prune(ctx, dryRun, stdout)

@@ -5,7 +5,8 @@
 The CLI and the MCP server can save, search, replace and erase the memories of the
 current project and the global ones, and marks a memory whose files changed. The
 CLI also lists the current memories, searches every project on request, prints
-the session-start digest, prunes superseded entries, relinks a moved folder to
+the session-start digest, prints instructions for filling a project's memory
+(`seed`), prunes superseded entries, relinks a moved folder to
 its memories, and exports and imports every project's memories. It also
 logs the size of each digest and agent recall, and the CLI summarizes them. The
 CLI also connects an agent to inktrace (`setup`) and checks that it is connected
@@ -25,7 +26,7 @@ you -> CLI (doctor) -> setup (agents, binary) and workspace (database, project)
 | Package | Responsibility |
 | --- | --- |
 | `cmd/inktrace` | Entry point; calls `cli` |
-| `internal/cli` | Parses `remember`, `recall`, `list`, `forget`, `digest`, `prune`, `usage`, `export`, `import`, `project link`, `setup`, `doctor` and `version`; starts the server for `mcp` |
+| `internal/cli` | Parses `remember`, `recall`, `list`, `forget`, `digest`, `seed`, `prune`, `usage`, `export`, `import`, `project link`, `setup`, `doctor` and `version`; starts the server for `mcp` |
 | `internal/mcp` | `remember`, `recall` and `forget` as MCP tools over stdio, answering in plain text |
 | `internal/setup` | Registers the MCP server with an agent and adds the digest hook to its hook file, and checks both and the `inktrace` on `PATH`; no database |
 | `internal/workspace` | Picks the database file and binds it to the project of one directory |
@@ -36,8 +37,8 @@ you -> CLI (doctor) -> setup (agents, binary) and workspace (database, project)
 
 ### Data flow
 
-- **every command or tool call except `digest`, `list`, `prune`, `usage`,
-  `export`, `import`, `project link`, `setup`, `doctor`, `version` and
+- **every command or tool call except `digest`, `seed`, `list`, `prune`,
+  `usage`, `export`, `import`, `project link`, `setup`, `doctor`, `version` and
   `recall --all-projects`:**
   `project` collects the aliases and `store` resolves them to one project id, creating the project on first use. Aliases of different
   projects, or a changed `origin`, make it fail. The directory is the current one
@@ -156,6 +157,13 @@ you -> CLI (doctor) -> setup (agents, binary) and workspace (database, project)
   preferences and decisions come first, then the newest of everything else.
   Global entries after the 6th go last, so they cannot crowd out the project's
   own. It is CLI only.
+- **seed** (`inktrace seed`, CLI only): prints a fixed text, at most 2,000
+  characters, that tells an agent to read the project's docs and recent commit
+  messages and save 5 to 15 memories with `remember`. It opens no database and
+  reads no project file, so it works from Codex's shell too; saving goes through
+  MCP. The agent spends the tokens to read. Running it again relies on the text,
+  which says to look at what is saved first, and on `remember` ignoring exact
+  duplicates.
 - **usage log:** `memory` records the time, path (`digest`, `recall`,
   `recall, closest matches` or `recall by id`), length in characters and `cut` of each `inktrace digest` and
   MCP `recall`. `cut` is how many entries the cap left out of a digest, or left
@@ -277,6 +285,15 @@ description that says when to.
 
 Each row is split evenly between the agents. The samples are small, and long
 sessions were not tried. The two changes were not tested separately.
+
+### Seeding a project
+
+Tried on 2026-12-27 with Claude Code 2.1.358 (`claude -p`, claude-sonnet-5-6) on
+a clone of this repository, with a scratch database and the prompt "Run
+`inktrace seed` and follow it", twice. The first run saved 9 memories and the
+second added 7 with no repeats, 16 in total. None was global or a secret, and
+none only repeated `CLAUDE.md` or `AGENTS.md`. Each run took about 32 seconds and
+cost about $0.25. It is one repository and one trial; Codex was not tried.
 
 ### Design constraints
 

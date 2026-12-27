@@ -1,3 +1,4 @@
+Status: done 2026-12-27
 # seed
 **Goal:** `inktrace seed` prints instructions that make an agent fill a project's memory from its docs and git history, so an existing project does not start empty. The user asks their agent to "run `inktrace seed` and follow it".   **ADR:** none needed; CLI only, no LLM call, so [0003](../../decisions/0003-budgeted-curated-memory.md) keeps its three MCP tools
 ## Decisions

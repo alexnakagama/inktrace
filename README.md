@@ -106,6 +106,20 @@ repairs nothing, and exits with 1 if it finds a problem.
 - It checks that the server and hook are set up, not that they work in a session.
 - It cannot tell whether Codex trusts the hook; run `/hooks` in Codex to see.
 
+## Start with what a project already has
+
+A project's memory starts empty. To fill it from the project's docs and git
+history, ask your agent, in that project's folder:
+
+> Run `inktrace seed` and follow it.
+
+`seed` only prints instructions. It reads no files, opens no database and saves
+nothing itself. The agent does the work: it reads the docs and recent commit
+messages, which spends its tokens, saves what it finds with `remember`, and lists
+what it saved so you can have any of it forgotten.
+
+It was tried with Claude Code, not with Codex.
+
 ## Usage
 
 Agents use the `remember`, `recall` and `forget` tools. From a project folder,

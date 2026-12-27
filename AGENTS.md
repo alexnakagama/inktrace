@@ -15,6 +15,9 @@ result's project; it is CLI only and shows no "may be stale" marks.
 `inktrace list [--kind KIND]` prints every current memory of the project and the
 global ones as one-line titles, newest first, with no cap; it is CLI only.
 `inktrace digest` prints the session-start digest for a hook.
+`inktrace seed` only prints instructions for an agent to fill the project's
+memory from its docs and git history; the agent spends the tokens to read them.
+It is CLI only and was tried with Claude Code, not with Codex.
 `inktrace setup claude|codex` connects an agent: it registers the MCP server and
 adds that hook.
 `inktrace doctor` checks the binary, database, project and each agent's
