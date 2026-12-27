@@ -56,6 +56,43 @@ func Digest(ctx context.Context, dir string) (string, error) {
 	return newService(db, aliases, dir).WithUsageLog().Digest(ctx, id)
 }
 
+// Status says whether the database opens and which project a directory is in.
+type Status struct {
+	Database    string // the path of the file
+	DatabaseErr error
+	Project     string // the folder of the project
+	Known       bool   // something is saved for it
+	ProjectErr  error
+}
+
+// Check opens the database and detects the project of dir. Like Digest, it
+// does not record an unknown project.
+func Check(ctx context.Context, dir string) Status {
+	var s Status
+	var db *store.DB
+	s.Database, s.DatabaseErr = databasePath()
+	if s.DatabaseErr == nil {
+		if db, s.DatabaseErr = store.Open(ctx, s.Database); s.DatabaseErr == nil {
+			defer db.Close()
+		}
+	}
+
+	aliases, err := project.Detect(ctx, dir)
+	if err != nil {
+		s.Project, s.ProjectErr = dir, err
+		return s
+	}
+	if s.Project = project.Root(aliases); s.Project == "" {
+		s.Project = dir
+	}
+	if s.DatabaseErr == nil {
+		var id int64
+		id, s.ProjectErr = db.FindProject(ctx, aliases)
+		s.Known = id != 0
+	}
+	return s
+}
+
 // List lists the memories of the project of dir; see memory.Service.List. Like
 // Digest, it does not record an unknown project.
 func List(ctx context.Context, dir, kind string) (string, error) {

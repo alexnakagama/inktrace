@@ -434,6 +434,8 @@ func TestErrors(t *testing.T) {
 		{[]string{"mcp", "here"}, exitUsage},
 		{[]string{"mcp", "--kind", "fact"}, exitUsage},
 		{[]string{"digest", "here"}, exitUsage},
+		{[]string{"doctor", "here"}, exitUsage},
+		{[]string{"doctor", "--global"}, exitUsage},
 		{[]string{"usage", "here"}, exitUsage},
 		{[]string{"usage", "--dry-run"}, exitUsage},
 		{[]string{"digest", "--kind", "fact"}, exitUsage},
@@ -482,6 +484,90 @@ func TestErrors(t *testing.T) {
 	if code, out, _ := runIn(t, root, "help"); code != exitOK || out != usage {
 		t.Errorf("help: %d %q", code, out)
 	}
+}
+
+func TestDoctor(t *testing.T) {
+	// The fake agents find the server or not by a variable; the hooks are files.
+	const agent = `#!/bin/sh
+if [ -n "$NO_SERVER" ]; then echo "No MCP server named 'inktrace' found." >&2; exit 1; fi
+`
+	const hooked = `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"inktrace digest"}]}]}}`
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := isolate(t)
+	bin, dir := t.TempDir(), t.TempDir()
+	if err := os.Symlink(git, filepath.Join(bin, "git")); err != nil {
+		t.Fatal(err)
+	}
+	write := func(path, content string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(bin, "claude"), agent)
+	write(filepath.Join(bin, "codex"), agent)
+	inktrace := filepath.Join(bin, "inktrace")
+	write(inktrace, "#!/bin/sh\necho 'inktrace "+version.String()+"'\n")
+	t.Setenv("PATH", bin)
+
+	claudeHooks := filepath.Join(root, "home", ".claude", "settings.json")
+	codexHooks := filepath.Join(root, "home", ".codex", "hooks.json")
+	check := func(name string, code int, want ...string) {
+		t.Helper()
+		gotCode, out, errOut := runIn(t, dir, "doctor")
+		if gotCode != code || errOut != "" {
+			t.Errorf("%s: %d %q %q, want code %d", name, gotCode, out, errOut, code)
+		}
+		for _, line := range want {
+			if !strings.Contains(out, line) {
+				t.Errorf("%s: %q lacks %q", name, out, line)
+			}
+		}
+	}
+
+	t.Setenv("NO_SERVER", "1")
+	check("none connected", exitError,
+		"note     claude: not connected; to use it, run `inktrace setup claude`\n",
+		"note     codex: not connected; to use it, run `inktrace setup codex`\n",
+		"problem  agents: none connected")
+
+	t.Setenv("NO_SERVER", "")
+	write(claudeHooks, hooked)
+	write(codexHooks, hooked)
+	project, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("all ok", exitOK,
+		"ok       inktrace: "+inktrace+" ("+version.String()+")\n",
+		"ok       database: "+filepath.Join(root, "t.db")+"\n",
+		"ok       project: "+project+", no memories yet\n",
+		"ok       claude: MCP server and session-start hook\n",
+		"ok       codex: MCP server and session-start hook\n",
+		"note     codex: it skips a hook")
+
+	t.Setenv("NO_SERVER", "1")
+	check("hook only", exitError, "problem  claude: no MCP server; run `inktrace setup claude`\n")
+	t.Setenv("NO_SERVER", "")
+
+	if err := os.Remove(codexHooks); err != nil {
+		t.Fatal(err)
+	}
+	check("server only", exitError,
+		"problem  codex: no session-start hook in "+codexHooks+"; run `inktrace setup codex`\n")
+
+	write(codexHooks, "{")
+	write(inktrace, "#!/bin/sh\necho 'inktrace v0.0.0-other'\n")
+	check("malformed hook file", exitError,
+		"problem  codex: "+codexHooks+": ",
+		"ok       claude: ",
+		"note     inktrace: "+inktrace+" is v0.0.0-other")
 }
 
 func TestSetup(t *testing.T) {

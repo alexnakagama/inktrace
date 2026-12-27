@@ -1,3 +1,4 @@
+Status: done 2026-12-27
 # doctor
 **Goal:** `inktrace doctor` says whether the binary, database, project and each agent's connection work, and what to run if not. It repairs nothing.   **ADR:** none needed; CLI only, like `setup` ([0003](../../decisions/0003-budgeted-curated-memory.md) keeps three MCP tools)
 ## Decisions

@@ -37,6 +37,7 @@ Usage:
   inktrace project link [--merge] OLD_PATH
       give this moved folder the memories saved at its old path
   inktrace setup claude|codex    connect an agent: the MCP server and the digest hook
+  inktrace doctor    check the binary, database, project and agent connections
   inktrace version    print the version; --version does the same
 
 --file names a file the memory is about, up to 5 times; recall and digest mark
@@ -98,7 +99,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		}
 		args = args[1:]
 		flags.BoolVar(&merge, "merge", false, "")
-	case "forget", "export", "mcp", "digest", "usage", "setup", "version", "--version":
+	case "forget", "export", "mcp", "digest", "usage", "setup", "doctor", "version", "--version":
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, usage)
 		return exitOK
@@ -116,7 +117,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	switch {
 	case command == "mcp" || command == "digest" || command == "list" || command == "prune" || command == "usage" ||
-		command == "version" || command == "--version":
+		command == "doctor" || command == "version" || command == "--version":
 		if flags.NArg() != 0 {
 			fmt.Fprintf(stderr, "inktrace: %s takes no arguments\n\n%s", command, usage)
 			return exitUsage
@@ -175,13 +176,15 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	case command == "setup":
 		// Setup touches no memories, so it opens no database.
 		err = setupAgent(ctx, flags.Arg(0), stdout)
+	case command == "doctor":
+		err = doctor(ctx, stdout)
 	case command == "recall" && allProjects:
 		err = recallAll(ctx, strings.Join(flags.Args(), " "), id, stdout, stderr)
 	default:
 		err = run(ctx, command, kind, strings.Join(flags.Args(), " "), global, supersedes, id, files, stdout, stderr)
 	}
-	if errors.Is(err, errSkipped) {
-		// importFile already named each project.
+	if errors.Is(err, errSkipped) || errors.Is(err, errProblems) {
+		// importFile and doctor already said what is wrong.
 		return exitError
 	}
 	if errors.Is(err, setup.ErrUnknownAgent) {
@@ -220,6 +223,88 @@ For codex exec, you may need default_tools_approval_mode = "approve" under
 [mcp_servers.inktrace] in Codex's config. It lets Codex call every tool, forget
 included, without asking. Setup does not set it.
 `
+
+// errProblems means that doctor reported at least one problem.
+var errProblems = errors.New("problems found")
+
+// doctor prints one line per check. It runs every check, so one run shows
+// everything that is wrong, and repairs nothing.
+func doctor(ctx context.Context, stdout io.Writer) error {
+	dir, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	var report strings.Builder
+	problems := false
+	line := func(level, format string, args ...any) {
+		problems = problems || level == "problem"
+		// An error may span lines, for example with a program's output.
+		text := strings.ReplaceAll(strings.TrimSpace(fmt.Sprintf(format, args...)), "\n", "; ")
+		fmt.Fprintf(&report, "%-9s%s\n", level, text)
+	}
+
+	path, found, err := setup.Binary(ctx)
+	switch {
+	case err != nil:
+		line("problem", "inktrace: %v; agents run the one on PATH, so install it there", err)
+	case found != version.String():
+		line("note", "inktrace: %s is %s, but this one is %s; install the version you want agents to run",
+			path, found, version.String())
+	default:
+		line("ok", "inktrace: %s (%s)", path, found)
+	}
+
+	status := workspace.Check(ctx, dir)
+	if status.DatabaseErr != nil {
+		line("problem", "database: %v; fix that file or set INKTRACE_DB to another", status.DatabaseErr)
+	} else {
+		line("ok", "database: %s", status.Database)
+	}
+	switch {
+	case status.ProjectErr != nil:
+		line("problem", "project: %s: %v; fix that and run doctor again", status.Project, status.ProjectErr)
+	case status.DatabaseErr == nil && !status.Known:
+		line("ok", "project: %s, no memories yet", status.Project)
+	default:
+		line("ok", "project: %s", status.Project)
+	}
+
+	connected, failed := false, false
+	for _, agent := range setup.Agents {
+		s, err := setup.Check(ctx, agent)
+		fix := "run `inktrace setup " + agent + "`"
+		switch {
+		case err != nil:
+			failed = true
+			line("problem", "%s: %v; fix that and run doctor again", agent, err)
+		case s.Registered && s.Hooked:
+			connected = true
+			line("ok", "%s: MCP server and session-start hook", agent)
+			if agent == "codex" {
+				line("note", "codex: it skips a hook you have not trusted; run /hooks in Codex to check")
+			}
+		case s.Registered:
+			failed = true
+			line("problem", "%s: no session-start hook in %s; %s", agent, s.HookFile, fix)
+		case s.Hooked:
+			failed = true
+			line("problem", "%s: no MCP server; %s", agent, fix)
+		default:
+			line("note", "%s: not connected; to use it, %s", agent, fix)
+		}
+	}
+	if !connected && !failed {
+		line("problem", "agents: none connected; run `inktrace setup claude` or `inktrace setup codex`")
+	}
+
+	if _, err := io.WriteString(stdout, report.String()); err != nil {
+		return err
+	}
+	if problems {
+		return errProblems
+	}
+	return nil
+}
 
 // parseID reads a memory id written as 12 or #12.
 func parseID(s string) (int64, error) {

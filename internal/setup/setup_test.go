@@ -14,6 +14,11 @@ const (
 	fakeClaude = `#!/bin/sh
 echo "claude $*" >> "$FAKE_DIR/log"
 if [ -e "$FAKE_DIR/broken" ]; then echo "boom"; exit 1; fi
+if [ "$2" = get ]; then
+	[ -e "$FAKE_DIR/claude-added" ] && exit 0
+	echo 'No MCP server named "inktrace".' >&2
+	exit 1
+fi
 if [ -e "$FAKE_DIR/claude-added" ]; then
 	echo "MCP server inktrace already exists in user config" >&2
 	exit 1

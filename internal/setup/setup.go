@@ -31,6 +31,19 @@ var agents = map[string]agentConfig{
 	"codex":  {"CODEX_HOME", ".codex", "hooks.json", registerCodex},
 }
 
+// hookPath is the file the agent reads its hooks from.
+func (config agentConfig) hookPath() (string, error) {
+	dir := os.Getenv(config.dirEnv)
+	if dir == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		dir = filepath.Join(home, config.dir)
+	}
+	return filepath.Join(dir, config.hookFile), nil
+}
+
 // Run registers the MCP server with agent, "claude" or "codex", and adds the
 // session-start digest hook. It is safe to run again.
 func Run(ctx context.Context, agent string) (Result, error) {
@@ -48,15 +61,10 @@ func Run(ctx context.Context, agent string) (Result, error) {
 	}
 
 	// The hook file is checked before anything changes.
-	dir := os.Getenv(config.dirEnv)
-	if dir == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return Result{}, err
-		}
-		dir = filepath.Join(home, config.dir)
+	path, err := config.hookPath()
+	if err != nil {
+		return Result{}, err
 	}
-	path := filepath.Join(dir, config.hookFile)
 	doc, err := os.ReadFile(path)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return Result{}, err
@@ -106,7 +114,11 @@ func registerCodex(ctx context.Context) (bool, error) {
 func command(ctx context.Context, name string, args ...string) (string, error) {
 	out, err := exec.CommandContext(ctx, name, args...).CombinedOutput()
 	if err != nil {
-		err = fmt.Errorf("%s %s: %w\n%s", name, strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+		err = commandError(name, args, out, err)
 	}
 	return string(out), err
+}
+
+func commandError(name string, args []string, out []byte, err error) error {
+	return fmt.Errorf("%s %s: %w\n%s", name, strings.Join(args, " "), err, strings.TrimSpace(string(out)))
 }

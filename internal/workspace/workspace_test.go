@@ -375,3 +375,74 @@ func TestExportAndImportFiles(t *testing.T) {
 		t.Errorf("a bad file opened the database: %v", err)
 	}
 }
+
+func TestCheck(t *testing.T) {
+	root := isolate(t)
+	ctx := context.Background()
+	database := filepath.Join(root, "t.db")
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got, want := Check(ctx, dir), (Status{Database: database, Project: dir}); got != want {
+		t.Errorf("unknown folder: %+v, want %+v", got, want)
+	}
+	db, err := sql.Open("sqlite", database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var projects int
+	if err := db.QueryRow(`SELECT count(*) FROM projects`).Scan(&projects); err != nil || projects != 0 {
+		t.Errorf("projects: %d, %v, want 0", projects, err)
+	}
+
+	if _, err := open(t, dir).Remember(ctx, "fact", "small diffs", false, 0, nil); err != nil {
+		t.Fatalf("remember: %v", err)
+	}
+	if got, want := Check(ctx, dir), (Status{Database: database, Project: dir, Known: true}); got != want {
+		t.Errorf("known folder: %+v, want %+v", got, want)
+	}
+}
+
+func TestCheckConflictingAliases(t *testing.T) {
+	root := isolate(t)
+	ctx := context.Background()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(root, "other")
+	git := func(args ...string) {
+		t.Helper()
+		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	// The folder is one project by its path, and another by its new origin.
+	open(t, dir)
+	git("init", "-q", other)
+	git("-C", other, "remote", "add", "origin", "https://example.com/a/b")
+	open(t, other)
+	git("init", "-q", dir)
+	git("-C", dir, "remote", "add", "origin", "https://example.com/a/b")
+
+	got := Check(ctx, dir)
+	if got.ProjectErr == nil || got.DatabaseErr != nil || got.Known || got.Project != dir {
+		t.Errorf("Check = %+v, want a project error", got)
+	}
+}
+
+func TestCheckBadDatabase(t *testing.T) {
+	root := isolate(t)
+	t.Setenv("INKTRACE_DB", root)
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := Check(context.Background(), dir)
+	if got.DatabaseErr == nil || got.ProjectErr != nil || got.Known || got.Project != dir || got.Database != root {
+		t.Errorf("Check = %+v, want a database error", got)
+	}
+}

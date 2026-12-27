@@ -8,7 +8,8 @@ CLI also lists the current memories, searches every project on request, prints
 the session-start digest, prunes superseded entries, relinks a moved folder to
 its memories, and exports and imports every project's memories. It also
 logs the size of each digest and agent recall, and the CLI summarizes them. The
-CLI also connects an agent to inktrace (`setup`).
+CLI also connects an agent to inktrace (`setup`) and checks that it is connected
+(`doctor`).
 Budgets and isolation rules are in
 [decision 0003](decisions/0003-budgeted-curated-memory.md).
 
@@ -18,14 +19,15 @@ you, scripts -> CLI --\
 agents --------> MCP --/       \--> project (which project is this?)
 
 you -> CLI (setup) -> setup -> agent CLI and hook file
+you -> CLI (doctor) -> setup (agents, binary) and workspace (database, project)
 ```
 
 | Package | Responsibility |
 | --- | --- |
 | `cmd/inktrace` | Entry point; calls `cli` |
-| `internal/cli` | Parses `remember`, `recall`, `list`, `forget`, `digest`, `prune`, `usage`, `export`, `import`, `project link`, `setup` and `version`; starts the server for `mcp` |
+| `internal/cli` | Parses `remember`, `recall`, `list`, `forget`, `digest`, `prune`, `usage`, `export`, `import`, `project link`, `setup`, `doctor` and `version`; starts the server for `mcp` |
 | `internal/mcp` | `remember`, `recall` and `forget` as MCP tools over stdio, answering in plain text |
-| `internal/setup` | Registers the MCP server with an agent and adds the digest hook to its hook file; no database |
+| `internal/setup` | Registers the MCP server with an agent and adds the digest hook to its hook file, and checks both and the `inktrace` on `PATH`; no database |
 | `internal/workspace` | Picks the database file and binds it to the project of one directory |
 | `internal/memory` | Core rules: kinds, size limits, recall budget, duplicates and similar entries, scopes and project filter, file hashes and the stale mark, the export format and its validation, usage log and its summary |
 | `internal/project` | Finds the aliases of the directory: path, git common directory, `origin` URL without credentials; the path is also the root for a memory's files |
@@ -35,7 +37,7 @@ you -> CLI (setup) -> setup -> agent CLI and hook file
 ### Data flow
 
 - **every command or tool call except `digest`, `list`, `prune`, `usage`,
-  `export`, `import`, `project link`, `setup`, `version` and
+  `export`, `import`, `project link`, `setup`, `doctor`, `version` and
   `recall --all-projects`:**
   `project` collects the aliases and `store` resolves them to one project id, creating the project on first use. Aliases of different
   projects, or a changed `origin`, make it fail. The directory is the current one
@@ -178,6 +180,15 @@ you -> CLI (setup) -> setup -> agent CLI and hook file
   writes the hook file through a temporary file and a rename, following
   symlinks and keeping the file's mode. Any other answer from the agent's CLI is
   an error that shows its output.
+- **doctor** (`inktrace doctor`, CLI only): `setup` runs `inktrace version`
+  from `PATH`, and for each agent on `PATH` asks `claude mcp get` or
+  `codex mcp get --json` whether the server exists and reads the hook file, each
+  command with a 20-second timeout. `workspace` opens the database, which creates
+  or migrates it like `digest` does, and looks the project up without
+  registering it. Every check runs even if an earlier one fails. `cli` prints one
+  line per check to stdout and exits with 1 if any is a problem. It changes no
+  agent or hook file. It sees only the `PATH` it was run with, and does not
+  check that the server answers or that Codex trusts the hook.
 - **forget:** `store` deletes the one memory with that id, of the project or
   global, superseded or not, and
   overwrites its text in the database and search index, then truncates the WAL.

@@ -89,6 +89,23 @@ Codex after `setup`. Until then the digest is missing, without an error.
 
 To do it by hand instead, see [AGENTS.md](AGENTS.md#connecting-agents).
 
+### Check the connection
+
+From a project folder:
+
+```sh
+inktrace doctor
+```
+
+It checks the `inktrace` that agents run, the database, the project of the folder
+and each agent's MCP server and hook, and says what to do about what is wrong. It
+repairs nothing, and exits with 1 if it finds a problem.
+
+- It looks for `inktrace` and the agents on your terminal's `PATH`. An agent
+  started another way, such as from a desktop launcher, may have a different one.
+- It checks that the server and hook are set up, not that they work in a session.
+- It cannot tell whether Codex trusts the hook; run `/hooks` in Codex to see.
+
 ## Usage
 
 Agents use the `remember`, `recall` and `forget` tools. From a project folder,

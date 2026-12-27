@@ -17,6 +17,8 @@ global ones as one-line titles, newest first, with no cap; it is CLI only.
 `inktrace digest` prints the session-start digest for a hook.
 `inktrace setup claude|codex` connects an agent: it registers the MCP server and
 adds that hook.
+`inktrace doctor` checks the binary, database, project and each agent's
+connection, and says what to do; it is CLI only and repairs nothing.
 The size of each digest and MCP recall is logged, without any text;
 `inktrace usage` summarizes the last 90 days across all projects.
 Superseded entries are erased 180 days later, on a save; `inktrace prune` erases
@@ -77,6 +79,21 @@ its keys, and indents it with 2 spaces.
 
 Both commands were run twice with the real agent CLIs in throwaway config
 folders. No session was started from those folders.
+
+`inktrace doctor` reports whether this worked. For each check it prints `ok`,
+`note` or `problem`, and it exits with 1 on any problem:
+
+- It runs the `inktrace` found on `PATH`, since agents run that one; another
+  version than the one running `doctor` is a note.
+- An agent with neither server nor hook, or not on `PATH`, is not connected,
+  which is a note. Only one of the two is a problem, and so is having no
+  connected agent.
+- It asks the agent's CLI only whether a server named `inktrace` exists, not
+  what it runs or whether it answers.
+- It sees the terminal's `PATH`; an agent started from a desktop launcher may
+  have another.
+- It does not check whether Codex trusts the hook, so a connected Codex always
+  gets a note about `/hooks`.
 
 To register the server by hand instead:
 
