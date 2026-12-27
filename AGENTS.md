@@ -143,8 +143,9 @@ Never move a pushed tag: the Go module proxy caches it. Fix a mistake with a new
 patch version.
 
 The workflow failed for `v0.1.0` at `make dist` and created no release. It first
-completed for `v0.1.1`, published on 2026-12-27. Its checksums, its linux/amd64
-archive and `go install` were tried; the other three archives were not run.
+completed for `v0.1.1`, published on 2026-12-27. Its checksums and
+`go install` were tried, and CI ran every archive except darwin/amd64 (Intel
+Macs), which has not been run.
 
 ## Hard rules
 
