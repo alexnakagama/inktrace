@@ -74,13 +74,13 @@ func TestUsageOfEmptyResults(t *testing.T) {
 	if _, err := s.Digest(ctx, 1); err != nil {
 		t.Fatal(err)
 	}
-	if len(store.usage) != 0 {
+	if len(store.usage) != 1 || store.usage[0].Path != UsageDigest || store.usage[0].Chars != 0 || store.usage[0].Cut != 0 {
 		t.Errorf("empty digest logged %v", store.usage)
 	}
 	if _, err := s.Recall(ctx, 1, "x"); err != nil {
 		t.Fatal(err)
 	}
-	if len(store.usage) != 1 || store.usage[0].Path != UsageRecall || store.usage[0].Chars != 0 || store.usage[0].Cut != 0 {
+	if len(store.usage) != 2 || store.usage[1].Path != UsageRecall || store.usage[1].Chars != 0 || store.usage[1].Cut != 0 {
 		t.Errorf("empty recall logged %v", store.usage)
 	}
 }
@@ -144,6 +144,54 @@ func TestUsageFailureIsDropped(t *testing.T) {
 	}
 }
 
+func TestUsageOfSaves(t *testing.T) {
+	ctx := context.Background()
+	m := Memory{ProjectID: 1, Content: "x"}
+	for _, tc := range []struct {
+		name       string
+		same       int64
+		supersedes int64
+		want       string
+	}{
+		{"new", 0, 0, UsageSave},
+		{"duplicate", 7, 0, UsageSaveDuplicate},
+		{"duplicate that supersedes", 7, 3, UsageSaveDuplicate},
+		{"superseding", 0, 3, UsageSaveSuperseding},
+	} {
+		store := &fakeStore{same: tc.same}
+		if _, err := NewService(store).WithUsageLog().Remember(ctx, m, tc.supersedes); err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if len(store.usage) != 1 {
+			t.Errorf("%s: logged %v, want one row", tc.name, store.usage)
+			continue
+		}
+		got := store.usage[0]
+		got.At = time.Time{}
+		if want := (Usage{Path: tc.want}); got != want {
+			t.Errorf("%s: logged %+v, want %+v", tc.name, got, want)
+		}
+	}
+
+	failed := &fakeStore{err: errors.New("full")}
+	if _, err := NewService(failed).WithUsageLog().Remember(ctx, m, 0); err == nil {
+		t.Error("failed save: no error")
+	}
+	off := &fakeStore{}
+	if _, err := NewService(off).Remember(ctx, m, 0); err != nil {
+		t.Fatal(err)
+	}
+	if len(failed.usage) != 0 || len(off.usage) != 0 {
+		t.Errorf("logged %v after a failed save and %v with logging off", failed.usage, off.usage)
+	}
+
+	broken := &fakeStore{usageErr: errors.New("locked")}
+	saved, err := NewService(broken).WithUsageLog().Remember(ctx, m, 0)
+	if err != nil || saved.ID != 1 || len(broken.usage) != 1 {
+		t.Errorf("Remember = %+v, %v with %d AddUsage calls, want #1 and one call", saved, err, len(broken.usage))
+	}
+}
+
 func TestUsageSummary(t *testing.T) {
 	ctx := context.Background()
 	var rows []Usage
@@ -159,14 +207,19 @@ func TestUsageSummary(t *testing.T) {
 	add(UsageDigest, 1, 2000)
 	add(UsageRecall, 0, 0, 100, 0, 200)
 	add(UsageDigest, 0, 900, 100, 800, 200, 700, 300, 600, 400, 500, 1000)
+	add(UsageDigest, 0, 0, 0)
+	add(UsageSaveSuperseding, 0, 0)
+	add(UsageSave, 0, 0, 0, 0)
+	add(UsageSaveDuplicate, 0, 0, 0)
 	store := &fakeStore{usage: rows}
 
 	got, err := NewService(store).Usage(ctx)
 	want := "last 90 days, sizes in characters (about 4 per token)\n" +
-		"digest: 11 times, median 600, p90 1000, max 2000 (cap 2000), entries cut in 1\n" +
+		"digest: 13 times, median 600, p90 1000, max 2000 (cap 2000), entries cut in 1, without memories in 2\n" +
 		"recall: 5 times, median 200, p90 3000, max 3000 (cap 3000), entries cut in 1, nothing found in 2\n" +
 		"recall, closest matches: 1 times, median 150, p90 150, max 150 (cap 3000), entries cut in 0\n" +
-		"recall by id: 1 times, median 50, p90 50, max 50 (cap 3000), entries cut in 0\n"
+		"recall by id: 1 times, median 50, p90 50, max 50 (cap 3000), entries cut in 0\n" +
+		"saves by agents: 3 new, 2 duplicate, 1 superseding\n"
 	if err != nil || got != want {
 		t.Errorf("Usage = %q, %v, want %q", got, err, want)
 	}
@@ -178,12 +231,16 @@ func TestUsageSummary(t *testing.T) {
 func TestUsageSummaryOfFewRows(t *testing.T) {
 	ctx := context.Background()
 	header := "last 90 days, sizes in characters (about 4 per token)\n"
+	noSaves := "saves by agents: 0 new, 0 duplicate, 0 superseding\n"
 	for _, tc := range []struct {
 		rows []Usage
 		want string
 	}{
 		{nil, ""},
-		{[]Usage{{Path: UsageRecall}, {Path: UsageRecall}}, header + "recall: 2 times, nothing found in 2\n"},
+		{[]Usage{{Path: UsageRecall}, {Path: UsageRecall}}, header + "recall: 2 times, nothing found in 2\n" + noSaves},
+		{[]Usage{{Path: UsageDigest}, {Path: UsageDigest}}, header + "digest: 2 times, without memories in 2\n" + noSaves},
+		{[]Usage{{Path: UsageSave}}, header + "saves by agents: 1 new, 0 duplicate, 0 superseding\n"},
+		{[]Usage{{Path: "unknown"}}, ""},
 	} {
 		got, err := NewService(&fakeStore{usage: tc.rows}).Usage(ctx)
 		if err != nil || got != tc.want {

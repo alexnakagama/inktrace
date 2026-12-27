@@ -229,7 +229,7 @@ func TestRecallIsLogged(t *testing.T) {
 	if err != nil {
 		t.Fatalf("usage: %v", err)
 	}
-	for _, line := range []string{"\nrecall: 2 times,", "nothing found in 1\n", "\nrecall by id: 1 times,"} {
+	for _, line := range []string{"\nrecall: 2 times,", "nothing found in 1\n", "\nrecall by id: 1 times,", "\nsaves by agents: 1 new, 0 duplicate, 0 superseding\n"} {
 		if !strings.Contains(got, line) {
 			t.Errorf("usage: %q, want %q in it", got, line)
 		}

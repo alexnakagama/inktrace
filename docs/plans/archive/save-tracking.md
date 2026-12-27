@@ -1,3 +1,4 @@
+Status: done 2026-12-27
 # Save tracking
 **Goal:** `inktrace usage` also shows how many memories agents saved, next to how many digests ran, so we can judge whether agents save unprompted.   **ADR:** `docs/decisions/0003-budgeted-curated-memory.md` ("Revisit if: agents rarely save unprompted")
 ## Decisions

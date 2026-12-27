@@ -226,6 +226,18 @@ belongs in the first usable release, not later.
   embeddings), agents rarely save unprompted (consider narrow capture), search
   exceeds 50 ms, or a second machine is needed.
 
+**Amended 2026-12-27:** to judge "rarely save unprompted", the usage log also
+records each agent save as new, duplicate or superseding, and each digest without
+memories, so that agents saving nothing does not look like inktrace never running.
+`inktrace usage` shows saves next to digests. It is a hint, not a save rate:
+
+- Saves the user asked for, such as those after `inktrace seed`, count too.
+- All projects are counted together, including ones with nothing worth saving.
+- A digest is not a session: the hook also runs on `clear` and `compact`, and
+  people can run it by hand.
+- Digests without memories were not logged before, so they are undercounted for
+  up to 90 days after upgrading.
+
 ## Unverified
 
 - Whether a 2,000-character digest is the right size. Digest and recall sizes are

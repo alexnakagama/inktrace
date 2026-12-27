@@ -22,8 +22,9 @@ It is CLI only and was tried with Claude Code, not with Codex.
 adds that hook.
 `inktrace doctor` checks the binary, database, project and each agent's
 connection, and says what to do; it is CLI only and repairs nothing.
-The size of each digest and MCP recall is logged, without any text;
-`inktrace usage` summarizes the last 90 days across all projects.
+The size of each digest and MCP recall and the outcome of each MCP save are
+logged, without any text; `inktrace usage` summarizes the last 90 days across all
+projects.
 Superseded entries are erased 180 days later, on a save; `inktrace prune` erases
 all of them at once, in every project (`--dry-run` only counts them).
 `inktrace export FILE` writes the memories of every project and the global ones

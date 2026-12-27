@@ -38,7 +38,8 @@ CREATE TABLE IF NOT EXISTS memories (
 
 CREATE INDEX IF NOT EXISTS memories_project ON memories (project_id);
 
--- The size of each digest and agent recall. No text, project or agent.
+-- The size of each digest and agent recall, and the outcome of each agent
+-- save. No text, project or agent.
 CREATE TABLE IF NOT EXISTS usage (
     id    INTEGER PRIMARY KEY,
     -- Unix seconds.

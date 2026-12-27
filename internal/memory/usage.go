@@ -9,23 +9,27 @@ import (
 	"unicode/utf8"
 )
 
-// The outputs whose size is logged.
+// The outputs whose size is logged, and the outcomes of a save.
 const (
 	UsageDigest = "digest"
 	UsageRecall = "recall"
 	// UsageClosest is a recall that found no entry with every word.
 	UsageClosest  = "recall, closest matches"
 	UsageRecallID = "recall by id"
+	// A save returns no output of its own, so its rows have 0 Chars and Cut.
+	UsageSave            = "save"
+	UsageSaveDuplicate   = "save, duplicate" // nothing was added
+	UsageSaveSuperseding = "save, superseding"
 )
 
 const (
 	// usageKept is how long a usage row is kept.
 	usageKept = 90 * 24 * time.Hour
-	// usageTimeout is the longest that logging may delay a digest or recall.
+	// usageTimeout is the longest that logging may delay a digest, recall or save.
 	usageTimeout = 500 * time.Millisecond
 )
 
-// Usage is the size of one digest or recall. It holds no text.
+// Usage is the size of one digest or recall, or one save. It holds no text.
 type Usage struct {
 	At   time.Time
 	Path string // one of the Usage constants
@@ -34,8 +38,9 @@ type Usage struct {
 	Chars, Cut int
 }
 
-// logUsage records the size of text, if WithUsageLog asked for it. A failure
-// is dropped: the log must never cost a digest or a recall.
+// logUsage records path and the size of text, if WithUsageLog asked for it. A failure
+// is dropped: the log must never cost a digest, a
+// recall or a save.
 func (s *Service) logUsage(ctx context.Context, path, text string, cut int) {
 	if !s.logged {
 		return
@@ -47,9 +52,9 @@ func (s *Service) logUsage(ctx context.Context, path, text string, cut int) {
 	_ = s.store.AddUsage(ctx, u, now.Add(-usageKept))
 }
 
-// Usage summarizes the sizes logged in the last usageKept, over all projects,
-// as one line per kind of output. It returns an empty string when there are
-// none.
+// Usage summarizes what was logged in the last usageKept, over all projects, as
+// one line per kind of output and one for the saves. It returns an empty string
+// when nothing was logged.
 func (s *Service) Usage(ctx context.Context) (string, error) {
 	rows, err := s.store.UsageSince(ctx, time.Now().UTC().Add(-usageKept))
 	if err != nil {
@@ -59,9 +64,17 @@ func (s *Service) Usage(ctx context.Context) (string, error) {
 	for _, path := range []string{UsageDigest, UsageRecall, UsageClosest, UsageRecallID} {
 		out.WriteString(usageLine(path, rows))
 	}
-	if out.Len() == 0 {
+	// An unknown path, from a newer version, is not counted.
+	saves := map[string]int{}
+	for _, u := range rows {
+		saves[u.Path]++
+	}
+	added, same, replaced := saves[UsageSave], saves[UsageSaveDuplicate], saves[UsageSaveSuperseding]
+	if out.Len() == 0 && added+same+replaced == 0 {
 		return "", nil
 	}
+	// Written even with no saves: that agents save nothing is worth seeing.
+	fmt.Fprintf(&out, "saves by agents: %d new, %d duplicate, %d superseding\n", added, same, replaced)
 	return fmt.Sprintf("last %d days, sizes in characters (about 4 per token)\n", usageKept/(24*time.Hour)) + out.String(), nil
 }
 
@@ -93,6 +106,9 @@ func usageLine(path string, rows []Usage) string {
 		}
 		line += fmt.Sprintf(", median %d, p90 %d, max %d (cap %d), entries cut in %d",
 			percentile(sizes, 50), percentile(sizes, 90), sizes[len(sizes)-1], limit, cut)
+	}
+	if empty := count - len(sizes); path == UsageDigest && empty > 0 {
+		line += fmt.Sprintf(", without memories in %d", empty)
 	}
 	// Only a search can find nothing.
 	if path == UsageRecall {

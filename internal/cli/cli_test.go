@@ -334,14 +334,20 @@ func TestUsage(t *testing.T) {
 	if code, out, errOut := runIn(t, broken, "usage"); code != exitOK || out != "" || errOut != "no usage recorded\n" {
 		t.Errorf("empty: %d %q %q", code, out, errOut)
 	}
-	for _, args := range [][]string{{"remember", "tests need docker"}, {"digest"}} {
+	// The first digest runs on an empty database. A CLI save is not logged.
+	for _, args := range [][]string{{"digest"}, {"remember", "tests need docker"}, {"digest"}} {
 		if code, _, errOut := runIn(t, dir, args...); code != exitOK {
 			t.Fatalf("%q: %d %q", args, code, errOut)
 		}
 	}
 	code, out, errOut := runIn(t, broken, "usage")
-	if code != exitOK || errOut != "" || !strings.Contains(out, "\ndigest: 1 times,") {
+	if code != exitOK || errOut != "" {
 		t.Errorf("usage: %d %q %q", code, out, errOut)
+	}
+	for _, part := range []string{"\ndigest: 2 times,", ", without memories in 1\n", "\nsaves by agents: 0 new, 0 duplicate, 0 superseding\n"} {
+		if !strings.Contains(out, part) {
+			t.Errorf("usage: %q, want %q in it", out, part)
+		}
 	}
 }
 

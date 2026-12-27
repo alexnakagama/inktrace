@@ -181,7 +181,7 @@ func (s *Service) WithFiles(root, dir string) *Service {
 }
 
 // WithUsageLog returns a copy of the Service that records the size of each
-// digest and recall of one project; see Usage.
+// digest and recall of one project, and the outcome of each save; see Usage.
 func (s *Service) WithUsageLog() *Service {
 	c := *s
 	c.logged = true
@@ -292,6 +292,7 @@ func (s *Service) Remember(ctx context.Context, m Memory, supersedes int64) (Sav
 				return Saved{}, fmt.Errorf("remember: %w", err)
 			}
 		}
+		s.logUsage(ctx, UsageSaveDuplicate, "", 0)
 		return saved, nil
 	}
 
@@ -305,13 +306,17 @@ func (s *Service) Remember(ctx context.Context, m Memory, supersedes int64) (Sav
 		return Saved{}, fmt.Errorf("remember: %w", err)
 	}
 	var id int64
+	path := UsageSave
 	if supersedes == 0 {
 		if id, err = s.store.Add(ctx, m); err != nil {
 			return Saved{}, fmt.Errorf("remember: %w", err)
 		}
 	} else if id, err = s.store.Replace(ctx, m, supersedes); err != nil {
 		return Saved{}, supersedeError(m.Scope, supersedes, err)
+	} else {
+		path = UsageSaveSuperseding
 	}
+	s.logUsage(ctx, path, "", 0)
 	return Saved{ID: id, Similar: similar}, nil
 }
 
@@ -723,6 +728,7 @@ func (s *Service) Digest(ctx context.Context, projectID int64) (string, error) {
 		cut--
 	}
 	if out.Len() == 0 {
+		s.logUsage(ctx, UsageDigest, "", 0)
 		return digestIntro + "\n", nil
 	}
 	text := digestHeader + out.String()

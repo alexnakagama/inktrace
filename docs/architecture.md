@@ -166,20 +166,27 @@ you -> CLI (doctor) -> setup (agents, binary) and workspace (database, project)
   duplicates. When stdout is a terminal, a hint on stderr tells the person to
   hand the command to their agent.
 - **usage log:** `memory` records the time, path (`digest`, `recall`,
-  `recall, closest matches` or `recall by id`), length in characters and `cut` of each `inktrace digest` and
-  MCP `recall`. `cut` is how many entries the cap left out of a digest, or left
-  out or cut to a title in a recall. No query, text, id, project, agent or
-  session is stored, so `forget` has nothing to erase there. CLI recalls are not
-  logged; a digest run by hand is, like the hook's. A search that lists closest
-  matches is logged only under that path, with `cut` 0. One that finds nothing at
-  all counts as 0 characters under `recall`; a digest without memories and a failed recall are not logged.
-  A logging error is dropped, and logging gives up after 500 ms. Each insert
-  deletes the rows older than 90 days in the same transaction.
+  `recall, closest matches` or `recall by id`), length in characters and `cut` of
+  each `inktrace digest` and MCP `recall`. `cut` is how many entries the cap left
+  out of a digest, or left out or cut to a title in a recall. Each successful MCP
+  `remember` is logged after the save as `save`, `save, duplicate` (nothing was
+  added, even if it superseded an entry) or `save, superseding`, with 0
+  characters and `cut` 0. No query, text, id, project, agent or session is
+  stored, so `forget` has nothing to erase there and leaves a save's row. CLI
+  saves and recalls are not logged; a digest run by hand is, like the hook's. A
+  search that lists closest matches is logged only under that path, with `cut` 0.
+  One that finds nothing at all counts as 0 characters under `recall`, and so
+  does a digest without memories under `digest`. Failed saves and recalls are not
+  logged. A logging error is dropped, so it never fails a save, and logging gives
+  up after 500 ms. Each insert deletes the rows older than 90 days in the same
+  transaction.
 - **usage** (`inktrace usage`, CLI only): for each path, over the last 90 days
   and all projects: how many times, the median, p90 and largest non-empty output
-  beside its cap, how many outputs had an entry cut, and for searches how many
-  found nothing. It works outside a project. `cut` can be too low, since a search
-  returns at most 50 results and the digest picks from at most 200 entries.
+  beside its cap, how many outputs had an entry cut, how many digests were
+  without memories and how many searches found nothing. A last line counts new,
+  duplicate and superseding saves, also when all are 0. It works outside a
+  project. `cut` can be too low, since a search returns at most 50 results and
+  the digest picks from at most 200 entries.
 - **setup** (`inktrace setup claude|codex`, CLI only): needs the agent's CLI and
   `inktrace` on `PATH`, and opens no database. It reads the agent's hook file
   first, so a malformed one fails before anything changes. It then registers the
