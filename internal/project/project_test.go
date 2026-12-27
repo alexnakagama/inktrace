@@ -185,3 +185,34 @@ func TestConflictingAliasesFail(t *testing.T) {
 		t.Error("no aliases: want an error")
 	}
 }
+
+func TestMovedPath(t *testing.T) {
+	root := isolate(t)
+	real := mkdir(t, filepath.Join(root, "real"))
+	link := filepath.Join(root, "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Chdir(real)
+	for name, tc := range map[string]struct{ path, want string }{
+		"gone":           {filepath.Join(real, "old"), filepath.Join(real, "old")},
+		"linked parent":  {filepath.Join(link, "old"), filepath.Join(real, "old")},
+		"missing parent": {filepath.Join(link, "a", "b"), filepath.Join(real, "a", "b")},
+		"relative":       {"old/", filepath.Join(real, "old")},
+	} {
+		if got, err := project.MovedPath(tc.path); got != tc.want || err != nil {
+			t.Errorf("%s: %q, %v, want %q", name, got, err, tc.want)
+		}
+	}
+
+	dangling := filepath.Join(root, "dangling")
+	if err := os.Symlink(filepath.Join(root, "nowhere"), dangling); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{real, link, dangling, "."} {
+		if got, err := project.MovedPath(path); err == nil {
+			t.Errorf("%s: %q, want error", path, got)
+		}
+	}
+}

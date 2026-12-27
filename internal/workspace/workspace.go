@@ -64,6 +64,22 @@ func Prune(ctx context.Context, dryRun bool) (int, error) {
 	return memory.NewService(db).Prune(ctx, dryRun)
 }
 
+// LinkProject gives the project of dir the memories saved at oldPath, where its
+// folder was before being moved; see store.DB.LinkProject. It must not record
+// dir first, so it does not use Open.
+func LinkProject(ctx context.Context, dir, oldPath string, merge bool) (int, error) {
+	oldPath, err := project.MovedPath(oldPath)
+	if err != nil {
+		return 0, err
+	}
+	db, aliases, err := openDatabase(ctx, dir)
+	if err != nil {
+		return 0, err
+	}
+	defer db.Close()
+	return db.LinkProject(ctx, oldPath, aliases, merge)
+}
+
 // openDatabase returns the open database and the aliases of dir's project.
 func openDatabase(ctx context.Context, dir string) (*store.DB, []project.Alias, error) {
 	aliases, err := project.Detect(ctx, dir)

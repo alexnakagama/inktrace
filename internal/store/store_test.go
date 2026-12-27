@@ -752,6 +752,155 @@ func TestFindProject(t *testing.T) {
 	}
 }
 
+func TestLinkProject(t *testing.T) {
+	ctx := context.Background()
+	path := func(v string) project.Alias { return project.Alias{Kind: project.KindPath, Value: v} }
+	gitDir := func(v string) project.Alias { return project.Alias{Kind: project.KindGitDir, Value: v} }
+	origin := func(v string) project.Alias { return project.Alias{Kind: project.KindOrigin, Value: v} }
+	moved := []project.Alias{gitDir("/new/.git"), path("/new")}
+
+	// setup returns a database with a project at /a and an unrelated one at /ab.
+	setup := func(t *testing.T, extra ...project.Alias) (db *DB, old, third int64) {
+		t.Helper()
+		db = openTest(t, filepath.Join(t.TempDir(), "db"))
+		resolve := func(aliases ...project.Alias) int64 {
+			id, err := db.ResolveProject(ctx, aliases)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return id
+		}
+		old = resolve(append([]project.Alias{gitDir("/a/.git"), path("/a")}, extra...)...)
+		resolve(gitDir("/a/.git"), path("/a/worktree"))
+		third = resolve(path("/ab"))
+		remember(t, db, old, "kept at the old path")
+		remember(t, db, third, "someone else's")
+		return db, old, third
+	}
+	dump := func(t *testing.T, db *DB) string {
+		t.Helper()
+		var s string
+		err := db.db.QueryRow(`SELECT
+			(SELECT group_concat(id) FROM projects) || ';' ||
+			(SELECT group_concat(kind || ' ' || value || ' ' || project_id) FROM
+				(SELECT * FROM project_aliases ORDER BY kind, value)) || ';' ||
+			(SELECT group_concat(id || ' ' || project_id) FROM memories)`).Scan(&s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	// check fails unless the folder and only it leads to old, leaving third alone.
+	check := func(t *testing.T, db *DB, old, third int64, memories int) {
+		t.Helper()
+		for _, a := range moved {
+			if id, err := db.FindProject(ctx, []project.Alias{a}); id != old || err != nil {
+				t.Errorf("%v: project %d, %v, want %d", a, id, err, old)
+			}
+		}
+		for _, a := range []project.Alias{gitDir("/a/.git"), path("/a"), path("/a/worktree")} {
+			if id, err := db.FindProject(ctx, []project.Alias{a}); id != 0 || err != nil {
+				t.Errorf("%v: project %d, %v, want none", a, id, err)
+			}
+		}
+		if id, err := db.FindProject(ctx, []project.Alias{path("/ab")}); id != third || err != nil {
+			t.Errorf("/ab: project %d, %v, want %d", id, err, third)
+		}
+		if n := len(search(t, db, third, "someone")); n != 1 {
+			t.Errorf("third project has %d memories", n)
+		}
+		var projects, mine int
+		err := db.db.QueryRow(`SELECT (SELECT count(*) FROM projects),
+			(SELECT count(*) FROM memories WHERE project_id = ?)`, old).Scan(&projects, &mine)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if projects != 2 || mine != memories {
+			t.Errorf("projects %d, memories %d, want 2 and %d", projects, mine, memories)
+		}
+	}
+
+	t.Run("unused folder", func(t *testing.T) {
+		db, old, third := setup(t)
+		if n, err := db.LinkProject(ctx, "/a", moved, false); n != 0 || err != nil {
+			t.Fatal(n, err)
+		}
+		check(t, db, old, third, 1)
+		if _, err := db.LinkProject(ctx, "/a", moved, false); err == nil {
+			t.Error("linking again succeeded")
+		}
+	})
+	t.Run("empty project", func(t *testing.T) {
+		db, old, third := setup(t)
+		if _, err := db.ResolveProject(ctx, moved); err != nil {
+			t.Fatal(err)
+		}
+		if n, err := db.LinkProject(ctx, "/a", moved, false); n != 0 || err != nil {
+			t.Fatal(n, err)
+		}
+		check(t, db, old, third, 1)
+	})
+	t.Run("merge", func(t *testing.T) {
+		db, old, third := setup(t)
+		own, err := db.ResolveProject(ctx, moved)
+		if err != nil {
+			t.Fatal(err)
+		}
+		remember(t, db, own, "first at the new path")
+		remember(t, db, own, "kept at the old path")
+		before := dump(t, db)
+		_, err = db.LinkProject(ctx, "/a", moved, false)
+		if err == nil || !strings.Contains(err.Error(), "(2)") || !strings.Contains(err.Error(), "--merge") {
+			t.Errorf("refusal: %v", err)
+		}
+		if after := dump(t, db); after != before {
+			t.Errorf("database changed:\n%s\n%s", before, after)
+		}
+		if n, err := db.LinkProject(ctx, "/a", moved, true); n != 2 || err != nil {
+			t.Fatal(n, err)
+		}
+		check(t, db, old, third, 3)
+		if n := len(search(t, db, old, "path")); n != 3 {
+			t.Errorf("search found %d memories", n)
+		}
+	})
+	t.Run("same origin", func(t *testing.T) {
+		db, old, third := setup(t, origin("host/a"))
+		aliases := append(slices.Clone(moved), origin("host/a"))
+		if n, err := db.LinkProject(ctx, "/a", aliases, false); n != 0 || err != nil {
+			t.Fatal(n, err)
+		}
+		check(t, db, old, third, 1)
+	})
+	t.Run("failures", func(t *testing.T) {
+		db, _, _ := setup(t, origin("host/a"))
+		// The folder's own project has another origin.
+		if _, err := db.ResolveProject(ctx, []project.Alias{path("/fork"), origin("host/b")}); err != nil {
+			t.Fatal(err)
+		}
+		before := dump(t, db)
+		for name, tc := range map[string]struct {
+			old     string
+			aliases []project.Alias
+		}{
+			"unknown path":    {"/nowhere", moved},
+			"subfolder":       {"/a/sub", moved},
+			"no aliases":      {"/a", nil},
+			"new origin":      {"/a", append(slices.Clone(moved), origin("host/b"))},
+			"recorded origin": {"/a", []project.Alias{path("/fork")}},
+		} {
+			for _, merge := range []bool{false, true} {
+				if _, err := db.LinkProject(ctx, tc.old, tc.aliases, merge); err == nil {
+					t.Errorf("%s, merge %v: no error", name, merge)
+				}
+			}
+		}
+		if after := dump(t, db); after != before {
+			t.Errorf("database changed:\n%s\n%s", before, after)
+		}
+	})
+}
+
 func TestGlobal(t *testing.T) {
 	ctx := context.Background()
 	db := openTest(t, filepath.Join(t.TempDir(), "t.db"))

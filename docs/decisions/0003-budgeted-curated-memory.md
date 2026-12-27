@@ -136,9 +136,12 @@ Rules:
 - Each project has a permanent id. Paths, git common directories and `origin`
   URLs are aliases of it, so adding a remote later does not orphan memories.
 - Clones and worktrees share a project. Forks with a different `origin` do not.
-- A moved repo without a remote is reattached with `inktrace project link`.
+- A moved repo without a remote is reattached with `inktrace project link`, run
+  in its new folder with the old path.
 - If aliases point to different projects, or none can be resolved, project saves
-  and recalls fail with an explanation. inktrace never guesses or merges.
+  and recalls fail with an explanation. inktrace never guesses or merges. The one
+  exception is explicit: `project link --merge` moves the memories of the new
+  folder's project into the old one, never across different `origin` URLs.
 - The filter lives in one place in the core, with tests that try to leak memories
   between projects.
 

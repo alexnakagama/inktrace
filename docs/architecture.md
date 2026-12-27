@@ -3,8 +3,8 @@
 ## Today
 
 The CLI and the MCP server can save, search, replace and erase the memories of the
-current project and the global ones. The CLI also prints the session-start digest
-and prunes superseded entries.
+current project and the global ones. The CLI also prints the session-start digest,
+prunes superseded entries and relinks a moved folder to its memories.
 Budgets and isolation rules are in
 [decision 0003](decisions/0003-budgeted-curated-memory.md).
 
@@ -17,7 +17,7 @@ agents --------> MCP --/       \--> project (which project is this?)
 | Package | Responsibility |
 | --- | --- |
 | `cmd/inktrace` | Entry point; calls `cli` |
-| `internal/cli` | Parses `remember`, `recall`, `forget`, `digest` and `prune`; starts the server for `mcp` |
+| `internal/cli` | Parses `remember`, `recall`, `forget`, `digest`, `prune` and `project link`; starts the server for `mcp` |
 | `internal/mcp` | `remember`, `recall` and `forget` as MCP tools over stdio, answering in plain text |
 | `internal/workspace` | Picks the database file and binds it to the project of one directory |
 | `internal/memory` | Core rules: kinds, size limits, recall budget, duplicates and similar entries, scopes and project filter |
@@ -26,8 +26,8 @@ agents --------> MCP --/       \--> project (which project is this?)
 
 ### Data flow
 
-- **every command or tool call except `digest` and `prune`:** `project` collects the aliases and `store` resolves them to
-  one project id, creating the project on first use. Aliases of different
+- **every command or tool call except `digest`, `prune` and `project link`:**
+  `project` collects the aliases and `store` resolves them to one project id, creating the project on first use. Aliases of different
   projects, or a changed `origin`, make it fail. The directory is the current one
   for the CLI, and the server's starting folder for MCP, which opens and closes
   the database at each tool call.
@@ -53,6 +53,18 @@ agents --------> MCP --/       \--> project (which project is this?)
 - **prune** (`inktrace prune`, CLI only): erases every superseded entry of any
   age, in all projects, and works outside a project. `--dry-run` only counts
   them. The space is reused by later saves; the file does not shrink.
+- **project link** (`inktrace project link [--merge] OLD_PATH`, CLI only): run
+  in a moved folder, it gives that folder the project saved at `OLD_PATH`, the
+  repository's old root folder (or a bare repository's git directory). In one
+  transaction, `store` points the folder's aliases at the old project, which keeps
+  its id, and drops the old project's path and git directory aliases at or under
+  `OLD_PATH`, so a different repository created there does not see its memories.
+  If the folder already has its own project, that one is replaced when it has no
+  memories and refused otherwise, with their count (superseded ones included).
+  `--merge` moves them to the old project, keeping duplicate texts as separate
+  entries; a merge cannot be undone. It also fails if something still exists at
+  `OLD_PATH`, no project or more than one is known there, or the `origin` URLs
+  differ, even with `--merge`.
 - **recall:** `store` returns current memories of the project and global ones
   that contain every word; `memory` keeps at most 3,000 characters, full entries
   first and then titles. Global entries are labelled, as in
@@ -99,7 +111,7 @@ binary have none, so only `prune` erases them.
 
 Nothing in this section exists yet.
 
-- `--all-projects`, `project link`
+- `--all-projects`
 - marking entries as stale when their files change
 
 ## Agents

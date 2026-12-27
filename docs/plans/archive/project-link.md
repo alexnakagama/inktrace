@@ -1,3 +1,5 @@
+Status: done 2026-12-26
+
 # `inktrace project link`
 
 **Goal:** `inktrace project link [--merge] OLD_PATH`, run in a moved folder, gives it back the memories saved at its old path.

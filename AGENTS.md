@@ -10,6 +10,9 @@ shows up in every project, and `forget` erases it for all of them.
 `inktrace digest` prints the session-start digest for a hook.
 Superseded entries are erased 180 days later, on a save; `inktrace prune` erases
 all of them at once, in every project (`--dry-run` only counts them).
+After moving a repository without a remote, run
+`inktrace project link [--merge] OLD_PATH` in its new folder to get its memories
+back; `--merge` also keeps any saved there since the move.
 
 ## Stack
 

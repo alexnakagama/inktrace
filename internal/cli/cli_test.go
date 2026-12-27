@@ -220,6 +220,53 @@ func TestPrune(t *testing.T) {
 	}
 }
 
+func TestProjectLink(t *testing.T) {
+	root := isolate(t)
+	before, after := filepath.Join(root, "before"), filepath.Join(root, "after")
+	for _, dir := range []string{before, after} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, step := range []struct{ dir, text string }{{before, "old port"}, {after, "new port"}} {
+		if code, _, errOut := runIn(t, step.dir, "remember", step.text); code != exitOK {
+			t.Fatalf("remember: %d %q", code, errOut)
+		}
+	}
+	refused := func(want string, args ...string) {
+		t.Helper()
+		code, out, errOut := runIn(t, after, args...)
+		if code != exitError || out != "" || !strings.Contains(errOut, want) {
+			t.Errorf("%q: %d %q %q, want an error with %q", args, code, out, errOut, want)
+		}
+	}
+	refused("still exists", "project", "link", "--merge", before)
+	if err := os.RemoveAll(before); err != nil {
+		t.Fatal(err)
+	}
+	refused("--merge", "project", "link", before)
+
+	// The old path is given relative, and reported as typed.
+	want := "linked to the project of ../before, moved 1 memories\n"
+	if code, out, errOut := runIn(t, after, "project", "link", "--merge", "../before"); code != exitOK || out != want {
+		t.Errorf("merge: %d %q %q, want %q", code, out, errOut, want)
+	}
+	want = "#2 [fact] new port\n#1 [fact] old port\n"
+	if code, out, errOut := runIn(t, after, "recall", "port"); code != exitOK || len(out) != len(want) ||
+		!strings.Contains(out, "old port") || !strings.Contains(out, "new port") {
+		t.Errorf("recall: %d %q %q", code, out, errOut)
+	}
+
+	moved := filepath.Join(root, "moved")
+	if err := os.Rename(after, moved); err != nil {
+		t.Fatal(err)
+	}
+	want = "linked to the project of " + after + "\n"
+	if code, out, errOut := runIn(t, moved, "project", "link", after); code != exitOK || out != want {
+		t.Errorf("link: %d %q %q, want %q", code, out, errOut, want)
+	}
+}
+
 func TestErrors(t *testing.T) {
 	root := isolate(t)
 	for _, tt := range []struct {
@@ -229,6 +276,13 @@ func TestErrors(t *testing.T) {
 		{nil, exitUsage},
 		{[]string{"compact"}, exitUsage},
 		{[]string{"prune", "here"}, exitUsage},
+		{[]string{"project"}, exitUsage},
+		{[]string{"project", "list"}, exitUsage},
+		{[]string{"project", "link"}, exitUsage},
+		{[]string{"project", "link", "a", "b"}, exitUsage},
+		{[]string{"project", "link", "a", "--merge"}, exitUsage},
+		{[]string{"project", "link", "--global", "a"}, exitUsage},
+		{[]string{"project", "link", "nowhere"}, exitError},
 		{[]string{"prune", "--global"}, exitUsage},
 		{[]string{"forget", "--dry-run", "1"}, exitUsage},
 		{[]string{"mcp", "here"}, exitUsage},

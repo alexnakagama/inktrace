@@ -25,6 +25,8 @@ Usage:
   inktrace mcp    serve these three to agents, over stdin and stdout
   inktrace digest    print a short list of memories, for a session-start hook
   inktrace prune [--dry-run]    erase the superseded entries of all projects
+  inktrace project link [--merge] OLD_PATH
+      give this moved folder the memories saved at its old path
 
 Memories belong to the project of the current directory. Those saved with
 --global show up in every project, and forget erases them for all. The database is
@@ -49,7 +51,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet(command, flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	var kind string
-	var global, dryRun bool
+	var global, dryRun, merge bool
 	var supersedes, id int64
 	idFlag := func(target *int64) func(string) error {
 		return func(s string) (err error) {
@@ -66,6 +68,13 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		flags.Func("id", "", idFlag(&id))
 	case "prune":
 		flags.BoolVar(&dryRun, "dry-run", false, "")
+	case "project":
+		if len(args) == 0 || args[0] != "link" {
+			fmt.Fprintf(stderr, "inktrace: the only project command is link\n\n%s", usage)
+			return exitUsage
+		}
+		args = args[1:]
+		flags.BoolVar(&merge, "merge", false, "")
 	case "forget", "mcp", "digest":
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, usage)
@@ -86,6 +95,11 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	case command == "mcp" || command == "digest" || command == "prune":
 		if flags.NArg() != 0 {
 			fmt.Fprintf(stderr, "inktrace: %s takes no arguments\n\n%s", command, usage)
+			return exitUsage
+		}
+	case command == "project":
+		if flags.NArg() != 1 {
+			fmt.Fprintf(stderr, "inktrace: project link takes one old path, after any flags\n\n%s", usage)
 			return exitUsage
 		}
 	case command == "forget":
@@ -109,10 +123,13 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 
 	var err error
-	if command == "prune" {
+	switch command {
+	case "prune":
 		// Pruning covers every project, so it does not look for the current one.
 		err = prune(ctx, dryRun, stdout)
-	} else {
+	case "project":
+		err = link(ctx, flags.Arg(0), merge, stdout)
+	default:
 		err = run(ctx, command, kind, strings.Join(flags.Args(), " "), global, supersedes, id, stdout, stderr)
 	}
 	if err != nil {
@@ -141,6 +158,23 @@ func prune(ctx context.Context, dryRun bool, stdout io.Writer) error {
 		done = "would prune"
 	}
 	_, err = fmt.Fprintf(stdout, "%s %d superseded entries\n", done, n)
+	return err
+}
+
+func link(ctx context.Context, oldPath string, merge bool, stdout io.Writer) error {
+	dir, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	moved, err := workspace.LinkProject(ctx, dir, oldPath, merge)
+	if err != nil {
+		return err
+	}
+	report := "linked to the project of " + oldPath
+	if moved > 0 {
+		report += fmt.Sprintf(", moved %d memories", moved)
+	}
+	_, err = fmt.Fprintln(stdout, report)
 	return err
 }
 

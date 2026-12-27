@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"path/filepath"
+	"slices"
 
 	"github.com/alexnakagama/inktrace/internal/project"
 )
@@ -67,6 +69,138 @@ func (d *DB) resolveProject(ctx context.Context, aliases []project.Alias) (int64
 		}
 	}
 	return id, tx.Commit()
+}
+
+// LinkProject gives the project once found at oldPath, which must be absolute and
+// clean, to the folder known by aliases. A project that folder already has is
+// replaced if it has no memories; with merge they are moved and counted, without
+// it the call fails. Projects with different origins are never linked.
+func (d *DB) LinkProject(ctx context.Context, oldPath string, aliases []project.Alias, merge bool) (int, error) {
+	moved, err := d.linkProject(ctx, oldPath, aliases, merge)
+	if err != nil {
+		return 0, fmt.Errorf("link project: %w", err)
+	}
+	return moved, nil
+}
+
+func (d *DB) linkProject(ctx context.Context, oldPath string, aliases []project.Alias, merge bool) (int, error) {
+	if len(aliases) == 0 {
+		return 0, errors.New("no aliases given")
+	}
+	tx, err := d.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+
+	found, err := queryColumn[int64](ctx, tx,
+		`SELECT DISTINCT project_id FROM project_aliases
+		WHERE (kind = ? AND value = ?) OR (kind = ? AND value IN (?, ?))`,
+		project.KindPath, oldPath, project.KindGitDir, oldPath, filepath.Join(oldPath, ".git"))
+	if err != nil {
+		return 0, err
+	}
+	if len(found) == 0 {
+		return 0, fmt.Errorf("no project known at %q", oldPath)
+	}
+	if len(found) > 1 {
+		return 0, fmt.Errorf("more than one project known at %q", oldPath)
+	}
+	old := found[0]
+
+	// The projects the folder has now. lookupProject would fail on them.
+	var others []int64
+	var origins []string
+	for _, a := range aliases {
+		if a.Kind == project.KindOrigin {
+			origins = append(origins, a.Value)
+		}
+		ids, err := queryColumn[int64](ctx, tx,
+			`SELECT project_id FROM project_aliases WHERE kind = ? AND value = ?`, a.Kind, a.Value)
+		if err != nil {
+			return 0, err
+		}
+		for _, id := range ids {
+			if id != old && !slices.Contains(others, id) {
+				others = append(others, id)
+			}
+		}
+	}
+
+	for _, id := range append([]int64{old}, others...) {
+		recorded, err := queryColumn[string](ctx, tx,
+			`SELECT value FROM project_aliases WHERE project_id = ? AND kind = ?`, id, project.KindOrigin)
+		if err != nil {
+			return 0, err
+		}
+		origins = append(origins, recorded...)
+	}
+	slices.Sort(origins)
+	if origins = slices.Compact(origins); len(origins) > 1 {
+		return 0, fmt.Errorf("different origins %q and %q: not the same repository", origins[0], origins[1])
+	}
+
+	moved := 0
+	for _, id := range others {
+		res, err := tx.ExecContext(ctx, `UPDATE memories SET project_id = ? WHERE project_id = ?`, old, id)
+		if err != nil {
+			return 0, err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return 0, err
+		}
+		moved += int(n)
+	}
+	// Returning here rolls the move back.
+	if moved > 0 && !merge {
+		return 0, fmt.Errorf("this folder already has its own memories (%d); use --merge to move them to the project of %q",
+			moved, oldPath)
+	}
+
+	for _, id := range others {
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE project_aliases SET project_id = ? WHERE project_id = ?`, old, id); err != nil {
+			return 0, err
+		}
+	}
+	// A different repository created at the old path must not see these memories.
+	if _, err := tx.ExecContext(ctx,
+		`DELETE FROM project_aliases WHERE project_id = ?1 AND kind IN (?2, ?3)
+		AND (value = ?4 OR substr(value, 1, length(?5)) = ?5)`,
+		old, project.KindPath, project.KindGitDir, oldPath, oldPath+string(filepath.Separator)); err != nil {
+		return 0, err
+	}
+	for _, a := range aliases {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT OR IGNORE INTO project_aliases (kind, value, project_id) VALUES (?, ?, ?)`,
+			a.Kind, a.Value, old); err != nil {
+			return 0, err
+		}
+	}
+	for _, id := range others {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM projects WHERE id = ?`, id); err != nil {
+			return 0, err
+		}
+	}
+	return moved, tx.Commit()
+}
+
+func queryColumn[T any](ctx context.Context, tx *sql.Tx, query string, args ...any) ([]T, error) {
+	rows, err := tx.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var values []T
+	for rows.Next() {
+		var v T
+		if err := rows.Scan(&v); err != nil {
+			return nil, err
+		}
+		values = append(values, v)
+	}
+	return values, rows.Err()
 }
 
 type rowQuerier interface {

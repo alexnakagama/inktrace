@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/url"
 	"os"
 	"os/exec"
@@ -86,6 +87,35 @@ func Detect(ctx context.Context, dir string) ([]Alias, error) {
 		aliases = append(aliases, Alias{KindOrigin, remote})
 	}
 	return aliases, nil
+}
+
+// MovedPath returns the form Detect gave to path before it was moved or deleted:
+// absolute, with symlinks resolved in the deepest parent that still exists. It
+// fails if something is still at path.
+func MovedPath(path string) (string, error) {
+	path, err := filepath.Abs(path)
+	if err != nil {
+		return "", fmt.Errorf("moved path: %w", err)
+	}
+	_, err = os.Lstat(path)
+	if err == nil {
+		return "", fmt.Errorf("moved path: %s still exists", path)
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		return "", fmt.Errorf("moved path: %w", err)
+	}
+	parent, rest := filepath.Dir(path), filepath.Base(path)
+	for {
+		resolved, err := filepath.EvalSymlinks(parent)
+		if err == nil {
+			return filepath.Join(resolved, rest), nil
+		}
+		// The root always exists, so this ends.
+		if !errors.Is(err, fs.ErrNotExist) {
+			return "", fmt.Errorf("moved path: %w", err)
+		}
+		parent, rest = filepath.Dir(parent), filepath.Join(filepath.Base(parent), rest)
+	}
 }
 
 func resolve(path string) (string, error) {
