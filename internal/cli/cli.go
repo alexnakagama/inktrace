@@ -30,6 +30,8 @@ Usage:
   inktrace forget ID
   inktrace mcp    serve these three to agents, over stdin and stdout
   inktrace digest    print a short list of memories, for a session-start hook
+  inktrace export FILE    write the memories of all projects to a new JSON file
+  inktrace import [--dry-run] FILE    merge an exported file; only import files you trust
   inktrace prune [--dry-run]    erase the superseded entries of all projects
   inktrace usage    summarize the sizes of recent digests and agent recalls
   inktrace project link [--merge] OLD_PATH
@@ -87,7 +89,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		flags.BoolVar(&allProjects, "all-projects", false, "")
 	case "list":
 		flags.StringVar(&kind, "kind", "", "")
-	case "prune":
+	case "prune", "import":
 		flags.BoolVar(&dryRun, "dry-run", false, "")
 	case "project":
 		if len(args) == 0 || args[0] != "link" {
@@ -96,7 +98,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		}
 		args = args[1:]
 		flags.BoolVar(&merge, "merge", false, "")
-	case "forget", "mcp", "digest", "usage", "setup", "version", "--version":
+	case "forget", "export", "mcp", "digest", "usage", "setup", "version", "--version":
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, usage)
 		return exitOK
@@ -129,6 +131,11 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "inktrace: setup takes one agent, claude or codex\n\n%s", usage)
 			return exitUsage
 		}
+	case command == "export" || command == "import":
+		if flags.NArg() != 1 {
+			fmt.Fprintf(stderr, "inktrace: %s takes one file, after any flags\n\n%s", command, usage)
+			return exitUsage
+		}
 	case command == "forget":
 		if flags.NArg() != 1 {
 			fmt.Fprintf(stderr, "inktrace: forget takes one id\n\n%s", usage)
@@ -156,6 +163,11 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	case command == "prune":
 		// Pruning covers every project, so it does not look for the current one.
 		err = prune(ctx, dryRun, stdout)
+	case command == "export":
+		// Export and import cover every project too.
+		err = exportFile(ctx, flags.Arg(0), stdout, stderr)
+	case command == "import":
+		err = importFile(ctx, flags.Arg(0), dryRun, stdout, stderr)
 	case command == "usage":
 		err = usageReport(ctx, stdout, stderr)
 	case command == "project":
@@ -167,6 +179,10 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		err = recallAll(ctx, strings.Join(flags.Args(), " "), id, stdout, stderr)
 	default:
 		err = run(ctx, command, kind, strings.Join(flags.Args(), " "), global, supersedes, id, files, stdout, stderr)
+	}
+	if errors.Is(err, errSkipped) {
+		// importFile already named each project.
+		return exitError
 	}
 	if errors.Is(err, setup.ErrUnknownAgent) {
 		fmt.Fprintf(stderr, "inktrace: %v\n\n%s", err, usage)
@@ -225,6 +241,46 @@ func prune(ctx context.Context, dryRun bool, stdout io.Writer) error {
 	}
 	_, err = fmt.Fprintf(stdout, "%s %d superseded entries\n", done, n)
 	return err
+}
+
+func exportFile(ctx context.Context, path string, stdout, stderr io.Writer) error {
+	n, err := workspace.Export(ctx, path)
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		fmt.Fprintln(stderr, "no memories to export")
+		return nil
+	}
+	_, err = fmt.Fprintf(stdout, "exported %d memories to %s\n", n, path)
+	return err
+}
+
+// errSkipped means that an import saved everything but some projects.
+var errSkipped = errors.New("projects skipped")
+
+func importFile(ctx context.Context, path string, dryRun bool, stdout, stderr io.Writer) error {
+	result, err := workspace.Import(ctx, path, dryRun)
+	if err != nil {
+		return err
+	}
+	done := "imported"
+	if dryRun {
+		done = "would import"
+	}
+	if _, err := fmt.Fprintf(stdout, "%s %d memories, %d already here, %d superseded\n",
+		done, result.Added, result.Known, result.Superseded); err != nil {
+		return err
+	}
+	for _, p := range result.Skipped {
+		// The name comes from the file, so it is quoted.
+		fmt.Fprintf(stderr, "inktrace: skipped project %q, %d memories: cannot tell which project it is\n",
+			p.Name, p.Memories)
+	}
+	if len(result.Skipped) > 0 {
+		return errSkipped
+	}
+	return nil
 }
 
 // usageReport covers every project, so like prune it does not look for the

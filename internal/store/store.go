@@ -505,7 +505,7 @@ func (d *DB) Recent(ctx context.Context, projectID int64, kinds []string, limit 
 		SELECT `+memoryColumns+`
 		FROM memories m
 		WHERE (m.project_id = ? OR m.project_id IS NULL) AND m.superseded_by IS NULL `+filter+`
-		ORDER BY m.id DESC
+		ORDER BY m.created_at DESC, m.id DESC
 		LIMIT ?`, append(args, limit)...)
 	if err != nil {
 		return nil, fmt.Errorf("recent memories: %w", err)

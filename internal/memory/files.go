@@ -26,9 +26,9 @@ const (
 // File is a file a memory is about, as it was when the memory was saved.
 type File struct {
 	// Path is relative to the project root, with forward slashes.
-	Path string
+	Path string `json:"path"`
 	// Hash is the SHA-256 of the content, in hex.
-	Hash string
+	Hash string `json:"hash"`
 }
 
 var (
@@ -39,8 +39,8 @@ var (
 // hashFiles hashes the files at paths, which must be regular files inside root.
 // Relative paths start at dir.
 func hashFiles(root, dir string, paths []string) ([]File, error) {
-	if len(paths) > maxFiles {
-		return nil, fmt.Errorf("%d files given; the limit is %d", len(paths), maxFiles)
+	if err := checkFileCount(len(paths)); err != nil {
+		return nil, err
 	}
 	if len(paths) == 0 {
 		return nil, nil
@@ -61,7 +61,7 @@ func hashFiles(root, dir string, paths []string) ([]File, error) {
 		if err != nil {
 			return nil, fmt.Errorf("file %q: %w", p, err)
 		}
-		if slices.ContainsFunc(files, func(other File) bool { return other.Path == f.Path }) {
+		if hasPath(files, f.Path) {
 			return nil, fmt.Errorf("file %q: given twice", p)
 		}
 		files = append(files, f)
@@ -89,17 +89,36 @@ func hashFile(r *os.Root, root, dir, path string) (File, error) {
 	}
 	// The stored path is the resolved one, which a symlink can make different.
 	stored := filepath.ToSlash(rel)
-	if err := checkPathText(stored); err != nil {
+	if err := checkStoredPath(stored); err != nil {
 		return File{}, err
-	}
-	if utf8.RuneCountInString(stored) > maxFilePathChars {
-		return File{}, fmt.Errorf("path is longer than %d characters", maxFilePathChars)
 	}
 	hash, err := hashContent(r, rel)
 	if err != nil {
 		return File{}, err
 	}
 	return File{Path: stored, Hash: hash}, nil
+}
+
+func checkFileCount(n int) error {
+	if n > maxFiles {
+		return fmt.Errorf("%d files given; the limit is %d", n, maxFiles)
+	}
+	return nil
+}
+
+func hasPath(files []File, path string) bool {
+	return slices.ContainsFunc(files, func(f File) bool { return f.Path == path })
+}
+
+// checkStoredPath checks a path in the form it is stored in.
+func checkStoredPath(path string) error {
+	if err := checkPathText(path); err != nil {
+		return err
+	}
+	if utf8.RuneCountInString(path) > maxFilePathChars {
+		return fmt.Errorf("path is longer than %d characters", maxFilePathChars)
+	}
+	return nil
 }
 
 // checkPathText rejects what could not be stored or printed on one line.

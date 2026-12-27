@@ -21,6 +21,10 @@ The size of each digest and MCP recall is logged, without any text;
 `inktrace usage` summarizes the last 90 days across all projects.
 Superseded entries are erased 180 days later, on a save; `inktrace prune` erases
 all of them at once, in every project (`--dry-run` only counts them).
+`inktrace export FILE` writes the memories of every project and the global ones
+to a new JSON file, and `inktrace import [--dry-run] FILE` merges one into the
+database; both are CLI only (see
+[decision 0004](docs/decisions/0004-export-format.md)).
 After moving a repository without a remote, run
 `inktrace project link [--merge] OLD_PATH` in its new folder to get its memories
 back; `--merge` also keeps any saved there since the move.

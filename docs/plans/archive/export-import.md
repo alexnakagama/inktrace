@@ -1,3 +1,4 @@
+Status: done 2026-12-27
 # Export and import
 **Goal:** `inktrace export FILE` writes every project's memories and the global ones to a JSON file; `inktrace import [--dry-run] FILE` merges such a file into the database, on this or another machine.
 **ADR:** [0003](../../decisions/0003-budgeted-curated-memory.md) ("Room to grow": `uid`); new 0004 in task 8.

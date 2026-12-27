@@ -23,8 +23,8 @@ const (
 
 // Alias is one name by which a project is known.
 type Alias struct {
-	Kind  string
-	Value string
+	Kind  string `json:"kind"`
+	Value string `json:"value"`
 }
 
 // Detect returns the aliases of the project that contains dir. In a git

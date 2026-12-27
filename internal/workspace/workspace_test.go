@@ -327,3 +327,51 @@ func TestUsageLog(t *testing.T) {
 		t.Errorf("usage: %q, %v", got, err)
 	}
 }
+
+func TestExportAndImportFiles(t *testing.T) {
+	root := isolate(t)
+	ctx := context.Background()
+	path := filepath.Join(root, "export.json")
+
+	if n, err := Export(ctx, path); err != nil || n != 0 {
+		t.Fatalf("export of nothing: %d, %v", n, err)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("export of nothing made a file: %v", err)
+	}
+
+	w := open(t, t.TempDir())
+	if _, err := w.Remember(ctx, "gotcha", "token lives in vault", false, 0, nil); err != nil {
+		t.Fatalf("remember: %v", err)
+	}
+	if n, err := Export(ctx, path); err != nil || n != 1 {
+		t.Fatalf("export: %d, %v", n, err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("stat: %v", err)
+	}
+	if mode := info.Mode().Perm(); mode != 0o600 {
+		t.Errorf("mode %o, want 600", mode)
+	}
+	if _, err := Export(ctx, path); !errors.Is(err, os.ErrExist) {
+		t.Errorf("export over a file: %v", err)
+	}
+
+	if r, err := Import(ctx, path, false); err != nil || r.Added != 0 || r.Known != 1 {
+		t.Errorf("import: %+v, %v", r, err)
+	}
+
+	bad := filepath.Join(root, "bad.json")
+	if err := os.WriteFile(bad, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(root, "other.db")
+	t.Setenv("INKTRACE_DB", other)
+	if _, err := Import(ctx, bad, false); err == nil {
+		t.Error("imported a bad file")
+	}
+	if _, err := os.Stat(other); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a bad file opened the database: %v", err)
+	}
+}

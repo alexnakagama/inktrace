@@ -94,6 +94,14 @@ func (f *fakeStore) Similar(context.Context, int64, string, int) ([]Memory, erro
 	return f.similar, f.err
 }
 
+func (f *fakeStore) Export(context.Context) (Export, error) {
+	return Export{}, f.err
+}
+
+func (f *fakeStore) Import(context.Context, Export, bool) (ImportResult, error) {
+	return ImportResult{}, f.err
+}
+
 // Recent expects found to be newest first.
 func (f *fakeStore) Recent(_ context.Context, _ int64, kinds []string, limit int) ([]Memory, error) {
 	var out []Memory

@@ -756,6 +756,32 @@ func TestRecent(t *testing.T) {
 	}
 }
 
+func TestRecentSortsByCreation(t *testing.T) {
+	ctx := context.Background()
+	db := openTest(t, filepath.Join(t.TempDir(), "db"))
+	p := addProject(t, db)
+	add := func(uid string, created int64) int64 {
+		t.Helper()
+		m := newMemory(p, uid, "entry "+uid)
+		m.CreatedAt = time.Unix(created, 0)
+		id, err := db.Add(ctx, m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	newer := add("u1", 2000)
+	older := add("u2", 1000)
+
+	found, err := db.Recent(ctx, p, nil, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(found) != 2 || found[0].ID != newer || found[1].ID != older {
+		t.Errorf("got %+v, want #%d then #%d", found, newer, older)
+	}
+}
+
 func TestFindProject(t *testing.T) {
 	ctx := context.Background()
 	db := openTest(t, filepath.Join(t.TempDir(), "db"))

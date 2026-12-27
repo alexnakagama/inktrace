@@ -102,6 +102,30 @@ this in its new folder:
 inktrace project link OLD_PATH
 ```
 
+## Back up or move your memories
+
+```sh
+inktrace export memories.json
+inktrace import --dry-run memories.json   # count what would change
+inktrace import memories.json
+```
+
+`export` writes the memories of all projects and the global ones to a new file;
+it never overwrites one. `import` merges such a file into the database, on this
+machine or another: it adds what is missing, supersedes what the file replaced,
+and can be run twice. A project it cannot identify is skipped and named, the
+rest is imported, and the exit code is 1.
+
+- The file is plain text, readable by you only. Keep it as safe as the database.
+- **Only import files you trust.** Their text reaches your agents.
+- Importing an old backup brings back memories you have forgotten since.
+- A repository with a remote is recognized wherever you clone it. For a project
+  without one that is in another folder now, run
+  `inktrace project link OLD_PATH` in the new folder after importing.
+
+The format and the merge rules are in
+[decision 0004](docs/decisions/0004-export-format.md).
+
 ## Where your data lives
 
 The database is `~/.local/share/inktrace/inktrace.db`. Set `INKTRACE_DB` to use

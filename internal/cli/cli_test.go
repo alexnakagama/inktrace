@@ -2,11 +2,15 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/alexnakagama/inktrace/internal/memory"
 	"github.com/alexnakagama/inktrace/internal/version"
 )
 
@@ -410,6 +414,12 @@ func TestErrors(t *testing.T) {
 		{[]string{"version", "extra"}, exitUsage},
 		{[]string{"--version", "extra"}, exitUsage},
 		{[]string{"prune", "here"}, exitUsage},
+		{[]string{"export"}, exitUsage},
+		{[]string{"export", "a", "b"}, exitUsage},
+		{[]string{"export", "--dry-run", "a"}, exitUsage},
+		{[]string{"import"}, exitUsage},
+		{[]string{"import", "a", "--dry-run"}, exitUsage},
+		{[]string{"import", "nowhere"}, exitError},
 		{[]string{"project"}, exitUsage},
 		{[]string{"project", "list"}, exitUsage},
 		{[]string{"project", "link"}, exitUsage},
@@ -523,5 +533,103 @@ func TestMCPExitsWhenInputCloses(t *testing.T) {
 	})
 	if code, out, errOut := runIn(t, root, "mcp"); code != exitOK || out != "" || errOut != "" {
 		t.Errorf("mcp: %d %q %q", code, out, errOut)
+	}
+}
+
+func TestExportAndImport(t *testing.T) {
+	root := isolate(t)
+	// Project detection fails here, and export and import must not need it.
+	broken := t.TempDir()
+	if err := os.WriteFile(filepath.Join(broken, ".git"), []byte("gitdir: missing\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(root, "export.json")
+	want := func(dir string, code int, stdout, stderr string, args ...string) {
+		t.Helper()
+		gotCode, out, errOut := runIn(t, dir, args...)
+		if gotCode != code || out != stdout || errOut != stderr {
+			t.Errorf("%q: %d %q %q, want %d %q %q", args, gotCode, out, errOut, code, stdout, stderr)
+		}
+	}
+	git := func(args ...string) {
+		t.Helper()
+		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+			t.Fatalf("git %q: %v: %s", args, err, out)
+		}
+	}
+	plain := filepath.Join(root, "plain")
+	if err := os.Mkdir(plain, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cloned, clone := filepath.Join(root, "cloned"), filepath.Join(root, "clone")
+	for _, dir := range []string{cloned, clone} {
+		git("init", "-q", dir)
+		git("-C", dir, "remote", "add", "origin", "https://example.com/team/app.git")
+	}
+
+	want(broken, exitOK, "", "no memories to export\n", "export", file)
+	want(plain, exitOK, "saved #1\n", "", "remember", "plain port is 80")
+	want(cloned, exitOK, "saved #2\n", "", "remember", "cloned port is 90")
+	want(broken, exitOK, "exported 2 memories to "+file+"\n", "", "export", file)
+
+	// The other machine does not have the project without a remote.
+	if err := os.RemoveAll(plain); err != nil {
+		t.Fatal(err)
+	}
+	moved := filepath.Join(root, "moved")
+	if err := os.Mkdir(moved, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("INKTRACE_DB", filepath.Join(root, "second.db"))
+	want(broken, exitOK, "would import 2 memories, 0 already here, 0 superseded\n", "", "import", "--dry-run", file)
+	want(broken, exitOK, "imported 2 memories, 0 already here, 0 superseded\n", "", "import", file)
+	want(broken, exitOK, "imported 0 memories, 2 already here, 0 superseded\n", "", "import", file)
+
+	want(moved, exitOK, "linked to the project of "+plain+"\n", "", "project", "link", plain)
+	for _, step := range []struct{ dir, has string }{{moved, "plain port is 80"}, {clone, "cloned port is 90"}} {
+		code, out, errOut := runIn(t, step.dir, "recall", "port")
+		if code != exitOK || !strings.Contains(out, step.has) || strings.Count(out, "\n") != 1 {
+			t.Errorf("recall in %s: %d %q %q, want only %q", step.dir, code, out, errOut, step.has)
+		}
+	}
+}
+
+func TestImportSkippedProject(t *testing.T) {
+	root := isolate(t)
+	file := filepath.Join(root, "export.json")
+	// The two uids are each in a different local project.
+	one, two := t.TempDir(), t.TempDir()
+	for _, dir := range []string{one, two} {
+		if code, _, errOut := runIn(t, dir, "remember", "port of "+dir); code != exitOK {
+			t.Fatalf("remember: %d %q", code, errOut)
+		}
+	}
+	if code, _, errOut := runIn(t, root, "export", file); code != exitOK {
+		t.Fatalf("export: %d %q", code, errOut)
+	}
+	data, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var e memory.Export
+	if err := json.Unmarshal(data, &e); err != nil {
+		t.Fatal(err)
+	}
+	e.Projects[0].Memories = append(e.Projects[0].Memories, e.Projects[1].Memories...)
+	e.Projects = e.Projects[:1]
+	e.Global = []memory.ExportedMemory{{UID: "g", Kind: "fact", Content: "global port", CreatedAt: 1}}
+	if data, err = json.Marshal(e); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	code, out, errOut := runIn(t, root, "import", file)
+	want := "imported 1 memories, 0 already here, 0 superseded\n"
+	wantErr := fmt.Sprintf("inktrace: skipped project %q, 2 memories: cannot tell which project it is\n",
+		e.Projects[0].Aliases[0].Value)
+	if code != exitError || out != want || errOut != wantErr {
+		t.Errorf("import: %d %q %q, want %q %q", code, out, errOut, want, wantErr)
 	}
 }

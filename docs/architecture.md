@@ -5,7 +5,8 @@
 The CLI and the MCP server can save, search, replace and erase the memories of the
 current project and the global ones, and marks a memory whose files changed. The
 CLI also lists the current memories, searches every project on request, prints
-the session-start digest, prunes superseded entries and relinks a moved folder to its memories. It also
+the session-start digest, prunes superseded entries, relinks a moved folder to
+its memories, and exports and imports every project's memories. It also
 logs the size of each digest and agent recall, and the CLI summarizes them. The
 CLI also connects an agent to inktrace (`setup`).
 Budgets and isolation rules are in
@@ -22,19 +23,20 @@ you -> CLI (setup) -> setup -> agent CLI and hook file
 | Package | Responsibility |
 | --- | --- |
 | `cmd/inktrace` | Entry point; calls `cli` |
-| `internal/cli` | Parses `remember`, `recall`, `list`, `forget`, `digest`, `prune`, `usage`, `project link`, `setup` and `version`; starts the server for `mcp` |
+| `internal/cli` | Parses `remember`, `recall`, `list`, `forget`, `digest`, `prune`, `usage`, `export`, `import`, `project link`, `setup` and `version`; starts the server for `mcp` |
 | `internal/mcp` | `remember`, `recall` and `forget` as MCP tools over stdio, answering in plain text |
 | `internal/setup` | Registers the MCP server with an agent and adds the digest hook to its hook file; no database |
 | `internal/workspace` | Picks the database file and binds it to the project of one directory |
-| `internal/memory` | Core rules: kinds, size limits, recall budget, duplicates and similar entries, scopes and project filter, file hashes and the stale mark, usage log and its summary |
+| `internal/memory` | Core rules: kinds, size limits, recall budget, duplicates and similar entries, scopes and project filter, file hashes and the stale mark, the export format and its validation, usage log and its summary |
 | `internal/project` | Finds the aliases of the directory: path, git common directory, `origin` URL without credentials; the path is also the root for a memory's files |
 | `internal/version` | The version Go stamped into the binary, or `dev`; used by `cli` and `mcp` |
-| `internal/store` | SQLite schema, full-text search, resolves aliases to a permanent project id, 100 MB cap |
+| `internal/store` | SQLite schema, full-text search, resolves aliases to a permanent project id, export and merging an import, 100 MB cap |
 
 ### Data flow
 
 - **every command or tool call except `digest`, `list`, `prune`, `usage`,
-  `project link`, `setup`, `version` and `recall --all-projects`:**
+  `export`, `import`, `project link`, `setup`, `version` and
+  `recall --all-projects`:**
   `project` collects the aliases and `store` resolves them to one project id, creating the project on first use. Aliases of different
   projects, or a changed `origin`, make it fail. The directory is the current one
   for the CLI, and the server's starting folder for MCP, which opens and closes
@@ -69,6 +71,16 @@ you -> CLI (setup) -> setup -> agent CLI and hook file
 - **prune** (`inktrace prune`, CLI only): erases every superseded entry of any
   age, in all projects, and works outside a project. `--dry-run` only counts
   them. The space is reused by later saves; the file does not shrink.
+- **export** (`inktrace export FILE`, CLI only): `store` reads every project
+  and the global memories, superseded ones included, in one transaction.
+  `workspace` writes them as JSON to a new file with mode 0600, removes it if the
+  write fails, and creates none when there are no memories.
+- **import** (`inktrace import [--dry-run] FILE`, CLI only): `memory` decodes
+  and validates the whole file before the database is opened. `store` matches
+  each project of the file to a local one or creates it, adds the entries that
+  are missing and applies supersession, all in one transaction, which
+  `--dry-run` rolls back. A full database saves nothing. The rules are in
+  [decision 0004](decisions/0004-export-format.md).
 - **project link** (`inktrace project link [--merge] OLD_PATH`, CLI only): run
   in a moved folder, it gives that folder the project saved at `OLD_PATH`, the
   repository's old root folder (or a bare repository's git directory). In one

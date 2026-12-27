@@ -120,6 +120,11 @@ var ErrNotFound = errors.New("memory not found")
 // given time, or all superseded ones if it is zero, and returns how many. With
 // dryRun it only counts them.
 //
+// Export returns the memories of every project and the global ones, superseded
+// ones included. Import merges such an export in, all or nothing, only adding
+// and superseding entries; with dryRun it saves nothing and returns what would
+// happen.
+//
 // AddUsage saves u and deletes the usage rows older than before, giving up when
 // ctx ends. UsageSince returns the rows from since on, oldest first.
 type Store interface {
@@ -136,6 +141,8 @@ type Store interface {
 	Recent(ctx context.Context, projectID int64, kinds []string, limit int) ([]Memory, error)
 	Similar(ctx context.Context, projectID int64, content string, limit int) ([]Memory, error)
 	Purge(ctx context.Context, before time.Time, dryRun bool) (int, error)
+	Export(ctx context.Context) (Export, error)
+	Import(ctx context.Context, e Export, dryRun bool) (ImportResult, error)
 	AddUsage(ctx context.Context, u Usage, before time.Time) error
 	UsageSince(ctx context.Context, since time.Time) ([]Usage, error)
 }
@@ -225,15 +232,9 @@ func (s *Service) Remember(ctx context.Context, m Memory, supersedes int64) (Sav
 	if supersedes < 0 {
 		return Saved{}, fmt.Errorf("remember: invalid id %d", supersedes)
 	}
-	m.Content = strings.TrimSpace(m.Content)
-	if m.Content == "" {
-		return Saved{}, errors.New("memory is empty")
-	}
-	if !utf8.ValidString(m.Content) {
-		return Saved{}, errors.New("memory is not valid UTF-8")
-	}
-	if n := utf8.RuneCountInString(m.Content); n > MaxContentChars {
-		return Saved{}, fmt.Errorf("memory is %d characters; the limit is %d", n, MaxContentChars)
+	var err error
+	if m.Content, err = cleanContent(m.Content); err != nil {
+		return Saved{}, err
 	}
 	if m.Kind == "" {
 		m.Kind = KindFact
@@ -248,7 +249,6 @@ func (s *Service) Remember(ctx context.Context, m Memory, supersedes int64) (Sav
 		return Saved{}, fmt.Errorf("unknown scope %q; use %s or %s", m.Scope, ScopeProject, ScopeGlobal)
 	}
 	if len(m.Files) > 0 {
-		var err error
 		if m.Files, err = s.hash(m.Scope, m.Files); err != nil {
 			return Saved{}, fmt.Errorf("remember: %w", err)
 		}
@@ -303,6 +303,21 @@ func (s *Service) Remember(ctx context.Context, m Memory, supersedes int64) (Sav
 		return Saved{}, supersedeError(m.Scope, supersedes, err)
 	}
 	return Saved{ID: id, Similar: similar}, nil
+}
+
+// cleanContent trims the text of a memory and checks it against the limits.
+func cleanContent(content string) (string, error) {
+	content = strings.TrimSpace(content)
+	if content == "" {
+		return "", errors.New("memory is empty")
+	}
+	if !utf8.ValidString(content) {
+		return "", errors.New("memory is not valid UTF-8")
+	}
+	if n := utf8.RuneCountInString(content); n > MaxContentChars {
+		return "", fmt.Errorf("memory is %d characters; the limit is %d", n, MaxContentChars)
+	}
+	return content, nil
 }
 
 func checkKind(kind string) error {
@@ -420,6 +435,16 @@ func (s *Service) Prune(ctx context.Context, dryRun bool) (int, error) {
 		return 0, fmt.Errorf("prune: %w", err)
 	}
 	return n, nil
+}
+
+// Export returns the memories of every project and the global ones.
+func (s *Service) Export(ctx context.Context) (Export, error) {
+	return s.store.Export(ctx)
+}
+
+// Import merges e, which must come from DecodeExport, into the store; see Store.
+func (s *Service) Import(ctx context.Context, e Export, dryRun bool) (ImportResult, error) {
+	return s.store.Import(ctx, e, dryRun)
 }
 
 // Recall returns the project's and the global memories matching query as plain text of at most

@@ -117,6 +117,77 @@ func RecallAllID(ctx context.Context, id int64) (string, error) {
 	return memory.NewService(db).RecallAllID(ctx, id)
 }
 
+// Export writes the memories of every project and the global ones to a new file
+// at path, readable by the user only, and returns how many. It never overwrites
+// a file, and creates none if there are no memories. Like Prune, it needs no
+// project.
+func Export(ctx context.Context, path string) (int, error) {
+	db, err := openStore(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer db.Close()
+
+	e, err := memory.NewService(db).Export(ctx)
+	if err != nil {
+		return 0, err
+	}
+	n := len(e.Global)
+	for _, p := range e.Projects {
+		n += len(p.Memories)
+	}
+	if n == 0 {
+		return 0, nil
+	}
+	if err := writeExport(path, e); err != nil {
+		return 0, err
+	}
+	return n, nil
+}
+
+// writeExport creates the file at path, and removes it if it cannot be written
+// in full.
+func writeExport(path string, e memory.Export) (err error) {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return fmt.Errorf("create export file: %w", err)
+	}
+	defer func() {
+		if closeErr := f.Close(); err == nil && closeErr != nil {
+			err = fmt.Errorf("write export file: %w", closeErr)
+		}
+		if err != nil {
+			os.Remove(path)
+		}
+	}()
+	return e.Encode(f)
+}
+
+// Import merges the export file at path into the database; see
+// store.DB.Import. A file that does not pass memory.DecodeExport is rejected
+// before the database is opened. Like Prune, it needs no project.
+func Import(ctx context.Context, path string, dryRun bool) (memory.ImportResult, error) {
+	e, err := readExport(path)
+	if err != nil {
+		return memory.ImportResult{}, err
+	}
+	db, err := openStore(ctx)
+	if err != nil {
+		return memory.ImportResult{}, err
+	}
+	defer db.Close()
+	return memory.NewService(db).Import(ctx, e, dryRun)
+}
+
+func readExport(path string) (memory.Export, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return memory.Export{}, fmt.Errorf("open export file: %w", err)
+	}
+	defer f.Close()
+	return memory.DecodeExport(f)
+}
+
 // LinkProject gives the project of dir the memories saved at oldPath, where its
 // folder was before being moved; see store.DB.LinkProject. It must not record
 // dir first, so it does not use Open.
