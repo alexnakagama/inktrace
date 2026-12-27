@@ -163,7 +163,8 @@ you -> CLI (doctor) -> setup (agents, binary) and workspace (database, project)
   reads no project file, so it works from Codex's shell too; saving goes through
   MCP. The agent spends the tokens to read. Running it again relies on the text,
   which says to look at what is saved first, and on `remember` ignoring exact
-  duplicates.
+  duplicates. When stdout is a terminal, a hint on stderr tells the person to
+  hand the command to their agent.
 - **usage log:** `memory` records the time, path (`digest`, `recall`,
   `recall, closest matches` or `recall by id`), length in characters and `cut` of each `inktrace digest` and
   MCP `recall`. `cut` is how many entries the cap left out of a digest, or left

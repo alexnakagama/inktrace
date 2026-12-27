@@ -736,3 +736,34 @@ func TestSeed(t *testing.T) {
 		t.Errorf("seed touched the database: %v", err)
 	}
 }
+
+func TestSeedHint(t *testing.T) {
+	isolate(t)
+	t.Chdir(t.TempDir())
+
+	// The null device stands in for a terminal: both are character devices.
+	device, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer device.Close()
+	file, err := os.Create("seed.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+
+	for _, test := range []struct {
+		name   string
+		stdout *os.File
+		want   string
+	}{
+		{"terminal", device, seedHint},
+		{"file", file, ""},
+	} {
+		var errOut strings.Builder
+		if code := Run(t.Context(), []string{"seed"}, test.stdout, &errOut); code != 0 || errOut.String() != test.want {
+			t.Errorf("%s: %d %q, want %q", test.name, code, errOut.String(), test.want)
+		}
+	}
+}

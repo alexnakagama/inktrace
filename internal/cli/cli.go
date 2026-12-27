@@ -58,6 +58,23 @@ const (
 	exitUsage = 2
 )
 
+// seedHint follows the seed text when a person, not an agent, ran the command.
+const seedHint = `
+These are instructions for a coding agent; nothing has been saved.
+Tell your agent: "Run ` + "`inktrace seed`" + ` and follow it"
+`
+
+// isTerminal reports whether w is a character device. That includes the null
+// device, where an extra hint does no harm.
+func isTerminal(w io.Writer) bool {
+	f, ok := w.(*os.File)
+	if !ok {
+		return false
+	}
+	info, err := f.Stat()
+	return err == nil && info.Mode()&os.ModeCharDevice != 0
+}
+
 // Run executes one command, for the project of the current directory, and
 // returns the exit code.
 func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
@@ -166,6 +183,9 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	case command == "seed":
 		// Seed only prints text, so it works where the database cannot be written.
 		fmt.Fprint(stdout, memory.SeedText)
+		if isTerminal(stdout) {
+			fmt.Fprint(stderr, seedHint)
+		}
 	case command == "prune":
 		// Pruning covers every project, so it does not look for the current one.
 		err = prune(ctx, dryRun, stdout)
