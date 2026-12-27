@@ -51,6 +51,28 @@ func TestProjectsStaySeparate(t *testing.T) {
 	}
 }
 
+func TestGlobal(t *testing.T) {
+	isolate(t)
+	one, two := t.TempDir(), t.TempDir()
+	const entry = "#1 [preference, global] small diffs\n"
+
+	if code, out, errOut := runIn(t, one, "remember", "--global", "--kind", "preference", "small diffs"); code != exitOK || out != "saved #1\n" {
+		t.Fatalf("remember: %d %q %q", code, out, errOut)
+	}
+	if code, out, errOut := runIn(t, two, "recall", "diffs"); code != exitOK || out != entry {
+		t.Errorf("recall: %d %q %q", code, out, errOut)
+	}
+	if code, out, errOut := runIn(t, two, "digest"); code != exitOK || !strings.HasSuffix(out, "\n"+entry) {
+		t.Errorf("digest: %d %q %q", code, out, errOut)
+	}
+	if code, out, errOut := runIn(t, two, "forget", "1"); code != exitOK || out != "forgot #1\n" {
+		t.Errorf("forget: %d %q %q", code, out, errOut)
+	}
+	if code, out, _ := runIn(t, one, "recall", "diffs"); code != exitOK || out != "" {
+		t.Errorf("recall after forget: %d %q", code, out)
+	}
+}
+
 func TestForget(t *testing.T) {
 	isolate(t)
 	mine, other := t.TempDir(), t.TempDir()
@@ -149,6 +171,10 @@ func TestErrors(t *testing.T) {
 		{[]string{"forget", "##1"}, exitUsage},
 		{[]string{"forget", "1"}, exitError},
 		{[]string{"remember"}, exitUsage},
+		{[]string{"recall", "--global", "x"}, exitUsage},
+		{[]string{"forget", "--global", "1"}, exitUsage},
+		{[]string{"digest", "--global"}, exitUsage},
+		{[]string{"mcp", "--global"}, exitUsage},
 		{[]string{"remember", "text", "--kind", "fact"}, exitUsage},
 		{[]string{"recall", "--kind", "fact", "x"}, exitUsage},
 		{[]string{"recall", "--supersedes", "1", "x"}, exitUsage},

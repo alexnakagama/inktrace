@@ -5,8 +5,9 @@ learn about a project.
 
 **Status:** early. The CLI and the MCP server (`inktrace mcp`) offer `remember`,
 `recall` and `forget` for the current project, with superseding and similar-entry
-warnings. `inktrace digest` prints the session-start digest for a hook. Global
-memories are planned, not implemented.
+warnings. A memory saved as global (`--global` in the CLI, `global: true` in MCP)
+shows up in every project, and `forget` erases it for all of them.
+`inktrace digest` prints the session-start digest for a hook.
 
 ## Stack
 
@@ -51,8 +52,8 @@ It lets Codex call every tool, `forget` included, without asking.
 
 ### Session-start digest
 
-`inktrace digest` prints up to 2,000 characters of the project's memories, and
-nothing for a project with none. To run it at session start, add this to
+`inktrace digest` prints up to 2,000 characters of the project's and the global
+memories, and nothing when there are none. To run it at session start, add this to
 `~/.claude/settings.json` (Claude Code) and to `~/.codex/hooks.json` (Codex),
 merging it with any hooks already there:
 

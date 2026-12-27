@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/alexnakagama/inktrace/internal/memory"
@@ -38,7 +39,7 @@ func TestWorkspaceIsBoundToItsProject(t *testing.T) {
 	ctx := context.Background()
 	mine, other := open(t, t.TempDir()), open(t, t.TempDir())
 
-	saved, err := mine.Remember(ctx, "gotcha", "token lives in vault", 0)
+	saved, err := mine.Remember(ctx, "gotcha", "token lives in vault", false, 0)
 	if err != nil {
 		t.Fatalf("remember: %v", err)
 	}
@@ -54,6 +55,41 @@ func TestWorkspaceIsBoundToItsProject(t *testing.T) {
 	}
 	if err := mine.Forget(ctx, saved.ID); err != nil {
 		t.Errorf("forget: %v", err)
+	}
+}
+
+func TestGlobalMemoriesReachEveryProject(t *testing.T) {
+	root := isolate(t)
+	ctx := context.Background()
+	one, two := t.TempDir(), t.TempDir()
+
+	saved, err := open(t, one).Remember(ctx, "preference", "small diffs", true, 0)
+	if err != nil {
+		t.Fatalf("remember: %v", err)
+	}
+	want := "#1 [preference, global] small diffs\n"
+	if got, err := Digest(ctx, two); err != nil || !strings.HasSuffix(got, "\n"+want) {
+		t.Errorf("digest: %q, %v, want it to end with %q", got, err, want)
+	}
+	db, err := sql.Open("sqlite", filepath.Join(root, "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var projects int
+	// Only the folder that saved it is recorded.
+	if err := db.QueryRow(`SELECT count(*) FROM projects`).Scan(&projects); err != nil || projects != 1 {
+		t.Errorf("projects: %d, %v, want 1", projects, err)
+	}
+	other := open(t, two)
+	if got, err := other.Recall(ctx, "diffs"); err != nil || got != want {
+		t.Errorf("recall: %q, %v, want %q", got, err, want)
+	}
+	if err := other.Forget(ctx, saved.ID); err != nil {
+		t.Errorf("forget: %v", err)
+	}
+	if got, err := Digest(ctx, one); err != nil || got != "" {
+		t.Errorf("digest after forget: %q, %v", got, err)
 	}
 }
 

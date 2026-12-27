@@ -539,3 +539,97 @@ func TestFindProject(t *testing.T) {
 		t.Errorf("rows went from %d to %d", before, after)
 	}
 }
+
+func TestGlobal(t *testing.T) {
+	ctx := context.Background()
+	db := openTest(t, filepath.Join(t.TempDir(), "t.db"))
+	mine, other := addProject(t, db), addProject(t, db)
+	newGlobal := func(uid, content string) memory.Memory {
+		m := newMemory(mine, uid, content)
+		m.Scope = memory.ScopeGlobal
+		return m
+	}
+	ids := func(found []memory.Memory, err error) []int64 {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []int64
+		for _, m := range found {
+			if (m.Scope == memory.ScopeGlobal) != (m.ProjectID == 0) {
+				t.Errorf("scope and project disagree: %+v", m)
+			}
+			got = append(got, m.ID)
+		}
+		slices.Sort(got)
+		return got
+	}
+
+	global, err := db.Add(ctx, newGlobal("g1", "prefer small diffs"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	local := remember(t, db, mine, "small binary")
+	theirs := remember(t, db, other, "small secret")
+
+	// Every read gives the project's entries and the global ones, never
+	// another project's; project 0 gives the global ones only.
+	for project, want := range map[int64][]int64{mine: {global, local}, other: {global, theirs}, 0: {global}} {
+		for name, got := range map[string][]int64{
+			"search":  ids(db.Search(ctx, project, "small", 10)),
+			"similar": ids(db.Similar(ctx, project, "small", 10)),
+			"recent":  ids(db.Recent(ctx, project, nil, 10)),
+			"kinds":   ids(db.Recent(ctx, project, []string{memory.KindFact}, 10)),
+		} {
+			if !slices.Equal(got, want) {
+				t.Errorf("%s of project %d: ids = %v, want %v", name, project, got, want)
+			}
+		}
+		id, err := db.FindSame(ctx, project, memory.KindFact, "prefer small diffs")
+		if err != nil || id != global {
+			t.Errorf("find from project %d: #%d, %v", project, id, err)
+		}
+	}
+	if id, err := db.FindSame(ctx, 0, memory.KindFact, "small binary"); id != 0 || err != nil {
+		t.Errorf("find a project entry from project 0: #%d, %v", id, err)
+	}
+
+	// A project entry cannot supersede a global one.
+	before := count(t, db)
+	if err := db.Supersede(ctx, mine, global, local); !errors.Is(err, memory.ErrNotFound) {
+		t.Errorf("supersede a global entry: %v, want ErrNotFound", err)
+	}
+	if _, err := db.Replace(ctx, newMemory(mine, "u1", "prefer large diffs"), global); !errors.Is(err, memory.ErrNotFound) {
+		t.Errorf("replace a global entry: %v, want ErrNotFound", err)
+	}
+	if n := count(t, db); n != before {
+		t.Errorf("%d memories after failed replace, want %d", n, before)
+	}
+
+	// A global entry supersedes a global one, or one of its own project.
+	if _, err := db.Replace(ctx, newGlobal("g2", "secret"), theirs); !errors.Is(err, memory.ErrNotFound) {
+		t.Errorf("replace another project's entry: %v, want ErrNotFound", err)
+	}
+	second, err := db.Replace(ctx, newGlobal("g3", "prefer tiny diffs"), global)
+	if err != nil {
+		t.Fatal(err)
+	}
+	promoted, err := db.Replace(ctx, newGlobal("g4", "small binary everywhere"), local)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := ids(db.Recent(ctx, mine, nil, 10)); !slices.Equal(got, []int64{second, promoted}) {
+		t.Errorf("after superseding: ids = %v", got)
+	}
+
+	// Any project can delete a global entry.
+	if err := db.Delete(ctx, other, second); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Delete(ctx, 0, promoted); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Delete(ctx, 0, theirs); !errors.Is(err, memory.ErrNotFound) {
+		t.Errorf("delete a project entry from project 0: %v, want ErrNotFound", err)
+	}
+}

@@ -157,8 +157,8 @@ func (d *DB) Add(ctx context.Context, m memory.Memory) (int64, error) {
 }
 
 // Replace saves m and marks the entry oldID as superseded by it. It saves
-// nothing and returns memory.ErrNotFound unless oldID is a current memory of
-// m's project.
+// nothing and returns memory.ErrNotFound unless oldID is a current memory that m
+// may supersede: one of m's project, or a global one if m is global.
 func (d *DB) Replace(ctx context.Context, m memory.Memory, oldID int64) (int64, error) {
 	tx, err := d.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -179,7 +179,8 @@ func (d *DB) Replace(ctx context.Context, m memory.Memory, oldID int64) (int64, 
 }
 
 // Supersede marks the entry oldID as superseded by newID. It returns
-// memory.ErrNotFound unless oldID is a current memory of the project.
+// memory.ErrNotFound unless oldID is a current memory of the project, or a
+// global one and newID is global too.
 func (d *DB) Supersede(ctx context.Context, projectID, oldID, newID int64) error {
 	if err := supersede(ctx, d.db, projectID, oldID, newID); err != nil {
 		return fmt.Errorf("supersede memory: %w", fullError(err))
@@ -196,11 +197,13 @@ func insert(ctx context.Context, e execer, m memory.Memory) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
+	// A global memory belongs to no project: NULL.
+	project := sql.NullInt64{Int64: m.ProjectID, Valid: m.Scope != memory.ScopeGlobal}
 	res, err := e.ExecContext(ctx, `
 		INSERT INTO memories
 			(uid, scope, project_id, kind, content, agent, session, "commit", files, created_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		m.UID, m.Scope, m.ProjectID, m.Kind, m.Content, m.Agent, m.Session, m.Commit,
+		m.UID, m.Scope, project, m.Kind, m.Content, m.Agent, m.Session, m.Commit,
 		string(encoded), m.CreatedAt.Unix())
 	if err != nil {
 		return 0, err
@@ -213,8 +216,10 @@ func supersede(ctx context.Context, e execer, projectID, oldID, newID int64) err
 	// happen in Replace when oldID did not exist before the insert.
 	res, err := e.ExecContext(ctx, `
 		UPDATE memories SET superseded_by = ?
-		WHERE id = ? AND id <> ? AND project_id = ? AND superseded_by IS NULL`,
-		newID, oldID, newID, projectID)
+		WHERE id = ? AND id <> ? AND superseded_by IS NULL
+			AND (project_id = ? OR (project_id IS NULL
+				AND EXISTS (SELECT 1 FROM memories WHERE id = ? AND project_id IS NULL)))`,
+		newID, oldID, newID, projectID, newID)
 	if err != nil {
 		return err
 	}
@@ -235,14 +240,15 @@ func fullError(err error) error {
 	return err
 }
 
-// FindSame returns the id of a current memory of the project with this kind and
-// content, or 0 if there is none.
+// FindSame returns the id of a current memory of the project, or a global one,
+// with this kind and content, or 0 if there is none. A global one comes first.
 func (d *DB) FindSame(ctx context.Context, projectID int64, kind, content string) (int64, error) {
 	var id int64
 	err := d.db.QueryRowContext(ctx, `
 		SELECT id FROM memories
-		WHERE project_id = ? AND kind = ? AND content = ? AND superseded_by IS NULL
-		ORDER BY id DESC
+		WHERE (project_id = ? OR project_id IS NULL)
+			AND kind = ? AND content = ? AND superseded_by IS NULL
+		ORDER BY project_id IS NULL DESC, id DESC
 		LIMIT 1`, projectID, kind, content).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, nil
@@ -253,8 +259,8 @@ func (d *DB) FindSame(ctx context.Context, projectID int64, kind, content string
 	return id, nil
 }
 
-// Delete erases one memory of the project, returning memory.ErrNotFound if the
-// project has no memory with that id.
+// Delete erases one memory of the project or a global one, returning
+// memory.ErrNotFound if neither has that id.
 func (d *DB) Delete(ctx context.Context, projectID, id int64) error {
 	tx, err := d.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -266,7 +272,7 @@ func (d *DB) Delete(ctx context.Context, projectID, id int64) error {
 		`INSERT INTO memories_fts (memories_fts, rank) VALUES ('secure-delete', 1)`); err != nil {
 		return fmt.Errorf("delete memory: %w", err)
 	}
-	res, err := tx.ExecContext(ctx, `DELETE FROM memories WHERE id = ? AND project_id = ?`, id, projectID)
+	res, err := tx.ExecContext(ctx, `DELETE FROM memories WHERE id = ? AND (project_id = ? OR project_id IS NULL)`, id, projectID)
 	if err != nil {
 		return fmt.Errorf("delete memory: %w", err)
 	}
@@ -287,8 +293,8 @@ func (d *DB) Delete(ctx context.Context, projectID, id int64) error {
 	return nil
 }
 
-// Search returns up to limit current memories of one project that contain
-// every word of query, best matches first.
+// Search returns up to limit current memories of one project, global ones
+// included, that contain every word of query, best matches first.
 func (d *DB) Search(ctx context.Context, projectID int64, query string, limit int) ([]memory.Memory, error) {
 	found, err := d.match(ctx, projectID, strings.Join(quotedWords(query, 1), " "), limit)
 	if err != nil {
@@ -297,8 +303,8 @@ func (d *DB) Search(ctx context.Context, projectID int64, query string, limit in
 	return found, nil
 }
 
-// Similar returns up to limit current memories of one project that share any
-// word with content, best matches first. Short words are ignored: they are too
+// Similar returns up to limit current memories of one project, global ones
+// included, that share any word with content, best matches first. Short words are ignored: they are too
 // common to tell entries apart.
 func (d *DB) Similar(ctx context.Context, projectID int64, content string, limit int) ([]memory.Memory, error) {
 	found, err := d.match(ctx, projectID, strings.Join(quotedWords(content, similarWordChars), " OR "), limit)
@@ -316,7 +322,8 @@ func (d *DB) match(ctx context.Context, projectID int64, expression string, limi
 		SELECT `+memoryColumns+`
 		FROM memories_fts
 		JOIN memories m ON m.id = memories_fts.rowid
-		WHERE memories_fts MATCH ? AND m.project_id = ? AND m.superseded_by IS NULL
+		WHERE memories_fts MATCH ? AND (m.project_id = ? OR m.project_id IS NULL)
+			AND m.superseded_by IS NULL
 		ORDER BY memories_fts.rank, m.id DESC
 		LIMIT ?`, expression, projectID, limit)
 	if err != nil {
@@ -325,8 +332,8 @@ func (d *DB) match(ctx context.Context, projectID int64, expression string, limi
 	return scanMemories(rows)
 }
 
-// Recent returns up to limit current memories of one project, newest first.
-// Empty kinds means every kind.
+// Recent returns up to limit current memories of one project, global ones
+// included, newest first. Empty kinds means every kind.
 func (d *DB) Recent(ctx context.Context, projectID int64, kinds []string, limit int) ([]memory.Memory, error) {
 	if limit <= 0 {
 		return nil, nil
@@ -342,7 +349,7 @@ func (d *DB) Recent(ctx context.Context, projectID int64, kinds []string, limit 
 	rows, err := d.db.QueryContext(ctx, `
 		SELECT `+memoryColumns+`
 		FROM memories m
-		WHERE m.project_id = ? AND m.superseded_by IS NULL `+filter+`
+		WHERE (m.project_id = ? OR m.project_id IS NULL) AND m.superseded_by IS NULL `+filter+`
 		ORDER BY m.id DESC
 		LIMIT ?`, append(args, limit)...)
 	if err != nil {
@@ -356,7 +363,7 @@ func (d *DB) Recent(ctx context.Context, projectID int64, kinds []string, limit 
 }
 
 // memoryColumns are the columns scanMemories reads, from a table named m.
-const memoryColumns = `m.id, m.uid, m.scope, m.project_id, m.kind, m.content,
+const memoryColumns = `m.id, m.uid, m.scope, COALESCE(m.project_id, 0), m.kind, m.content,
 	m.agent, m.session, m."commit", m.files, m.created_at`
 
 // scanMemories reads every row and closes rows.

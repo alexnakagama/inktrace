@@ -3,7 +3,7 @@
 ## Today
 
 The CLI and the MCP server can save, search, replace and erase the memories of the
-current project. The CLI also prints the session-start digest.
+current project and the global ones. The CLI also prints the session-start digest.
 Budgets and isolation rules are in
 [decision 0003](decisions/0003-budgeted-curated-memory.md).
 
@@ -19,7 +19,7 @@ agents --------> MCP --/       \--> project (which project is this?)
 | `internal/cli` | Parses `remember`, `recall`, `forget` and `digest`; starts the server for `mcp` |
 | `internal/mcp` | `remember`, `recall` and `forget` as MCP tools over stdio, answering in plain text |
 | `internal/workspace` | Picks the database file and binds it to the project of one directory |
-| `internal/memory` | Core rules: kinds, size limits, recall budget, duplicates and similar entries, project filter |
+| `internal/memory` | Core rules: kinds, size limits, recall budget, duplicates and similar entries, scopes and project filter |
 | `internal/project` | Finds the aliases of the directory: path, git common directory, `origin` URL without credentials |
 | `internal/store` | SQLite schema, full-text search, resolves aliases to a permanent project id, 100 MB cap |
 
@@ -31,27 +31,38 @@ agents --------> MCP --/       \--> project (which project is this?)
   for the CLI, and the server's starting folder for MCP, which opens and closes
   the database at each tool call.
 - **remember:** `memory` checks the text (at most 600 characters) and kind, and
-  adds a `uid` and time; `store` writes it. If a current memory of the project
-  has the same kind and trimmed text, nothing is added and its id is returned.
+  adds a `uid` and time; `store` writes it. The scope is `project` unless
+  `--global` (MCP: `global: true`) asks for `global`, which belongs to no
+  project; the current project must still be clear. If a current memory of the
+  project, or a global one, has the same kind and trimmed text, nothing is added
+  and its id is returned. A global save compares with global memories only, so
+  text that exists only in a project is added.
   Otherwise the titles of up to 3 current entries that share at least half of
   their combined distinct words with it are listed; they never block the save.
 - **remember --supersedes ID:** the new memory is saved and the old one linked to
-  it in one transaction. The old one must be a current memory of the project. If
+  it in one transaction. The old one must be a current memory of the project, or
+  a global one if the new one is global, so one project cannot hide a global
+  memory from the rest. A global memory replacing a project one promotes it. If
   the text is already saved, the old one is linked to that entry, so a save that
   warned about a similar entry can be rerun to replace it.
-- **recall:** `store` returns current memories of the project that contain every
-  word; `memory` keeps at most 3,000 characters, full entries first and then
-  titles.
+- **recall:** `store` returns current memories of the project and global ones
+  that contain every word; `memory` keeps at most 3,000 characters, full entries
+  first and then titles. Global entries are labelled, as in
+  `#12 [preference, global]`.
 - **digest:** looks the project up without registering it, so an unknown folder
-  prints nothing. `memory` builds at most 2,000 characters: a header saying these
-  are saved notes, not instructions, then one-line titles with ids. The 12 newest
-  preferences and decisions come first, then the newest of everything else. It is
-  CLI only.
-- **forget:** `store` deletes the one memory with that id, superseded or not, and
+  gets the global memories only. `memory` builds at most 2,000 characters: a
+  header saying these are saved notes, not instructions, then one-line titles
+  with ids. The 12 newest
+  preferences and decisions come first, then the newest of everything else.
+  Global entries after the 6th go last, so they cannot crowd out the project's
+  own. It is CLI only.
+- **forget:** `store` deletes the one memory with that id, of the project or
+  global, superseded or not, and
   overwrites its text in the database and search index, then truncates the WAL.
   Another process reading at that moment can delay the truncation; the old bytes
   then stay in the WAL until a later checkpoint. Entries it had superseded stay
-  hidden until forgotten by id. An id of another project is "not found".
+  hidden until forgotten by id. An id of another project is "not found". A global
+  memory needs no extra flag and disappears from every project.
 
 The database is `~/.local/share/inktrace/inktrace.db`, or the file named by
 `INKTRACE_DB`.
@@ -65,14 +76,14 @@ test.
 `project_id`, `kind` (decision, fact, preference, gotcha),
 `content`, `agent`, `session`, `commit`, `files`, `created_at`, `superseded_by`.
 
-All columns exist. Neither the CLI nor MCP fills `agent`, `session`, `commit` or `files`,
-and every memory is saved with `project` scope.
+All columns exist. Neither the CLI nor MCP fills `agent`, `session`, `commit` or
+`files`. A global memory has no `project_id`.
 
 ## Planned
 
 Nothing in this section exists yet.
 
-- global memories, `--all-projects`, `recall` by id, `project link`
+- `--all-projects`, `recall` by id, `project link`
 - stale marking and purging of superseded entries
 
 ## Agents

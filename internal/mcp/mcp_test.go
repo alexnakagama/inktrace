@@ -104,6 +104,16 @@ func TestProjectsStaySeparate(t *testing.T) {
 	want(t, mine, "recall", map[string]any{"query": "token"}, "#1 [fact] token lives in vault\n")
 }
 
+func TestGlobalMemoriesReachEveryProject(t *testing.T) {
+	isolate(t)
+	one, two := connect(t, t.TempDir()), connect(t, t.TempDir())
+
+	want(t, one, "remember", map[string]any{"text": "small diffs", "kind": "preference", "global": true}, "saved #1")
+	want(t, two, "recall", map[string]any{"query": "diffs"}, "#1 [preference, global] small diffs\n")
+	want(t, two, "forget", map[string]any{"id": 1}, "forgot #1")
+	want(t, one, "recall", map[string]any{"query": "diffs"}, "no memories found")
+}
+
 func TestToolDefinitionsFitTheBudget(t *testing.T) {
 	isolate(t)
 	res, err := connect(t, t.TempDir()).ListTools(context.Background(), nil)

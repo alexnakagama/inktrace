@@ -20,6 +20,7 @@ type fakeStore struct {
 	similar    []Memory
 	replaced   []int64
 	superseded [][2]int64
+	sameIn     []int64
 }
 
 func (f *fakeStore) Replace(_ context.Context, m Memory, oldID int64) (int64, error) {
@@ -33,7 +34,8 @@ func (f *fakeStore) Supersede(_ context.Context, _, oldID, newID int64) error {
 	return f.err
 }
 
-func (f *fakeStore) FindSame(context.Context, int64, string, string) (int64, error) {
+func (f *fakeStore) FindSame(_ context.Context, projectID int64, _, _ string) (int64, error) {
+	f.sameIn = append(f.sameIn, projectID)
 	return f.same, f.err
 }
 
@@ -325,11 +327,117 @@ func TestDigestEmptyAndErrors(t *testing.T) {
 	if got, err := NewService(&fakeStore{}).Digest(ctx, 1); got != "" || err != nil {
 		t.Errorf("no memories: got %q, %v", got, err)
 	}
-	if _, err := NewService(&fakeStore{}).Digest(ctx, 0); err == nil {
-		t.Error("no project: want error")
+	if _, err := NewService(&fakeStore{}).Digest(ctx, -1); err == nil {
+		t.Error("negative project: want error")
 	}
 	boom := errors.New("boom")
 	if _, err := NewService(&fakeStore{err: boom}).Digest(ctx, 1); !errors.Is(err, boom) {
 		t.Errorf("error = %v", err)
+	}
+}
+
+func globalEntry(id int64, kind, content string) Memory {
+	return Memory{ID: id, Scope: ScopeGlobal, Kind: kind, Content: content}
+}
+
+func TestRememberScope(t *testing.T) {
+	for _, tt := range []struct {
+		scope, want string
+		sameIn      int64
+	}{
+		{"", ScopeProject, 1},
+		{ScopeProject, ScopeProject, 1},
+		{ScopeGlobal, ScopeGlobal, 0},
+	} {
+		store := &fakeStore{}
+		_, err := NewService(store).Remember(context.Background(), Memory{ProjectID: 1, Scope: tt.scope, Content: "x"}, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m := store.added[0]; m.Scope != tt.want || m.ProjectID != 1 {
+			t.Errorf("scope %q: saved %+v", tt.scope, m)
+		}
+		if !slices.Equal(store.sameIn, []int64{tt.sameIn}) {
+			t.Errorf("scope %q: looked for duplicates in %v", tt.scope, store.sameIn)
+		}
+	}
+
+	s := NewService(&fakeStore{})
+	for name, m := range map[string]Memory{
+		"unknown scope":     {ProjectID: 1, Scope: "team", Content: "x"},
+		"global no project": {Scope: ScopeGlobal, Content: "x"},
+	} {
+		if _, err := s.Remember(context.Background(), m, 0); err == nil {
+			t.Errorf("%s: want error", name)
+		}
+	}
+}
+
+func TestSupersedeErrorExplainsGlobalRule(t *testing.T) {
+	for scope, explains := range map[string]bool{ScopeProject: true, ScopeGlobal: false} {
+		s := NewService(&supersedeFails{})
+		_, err := s.Remember(context.Background(), Memory{ProjectID: 1, Scope: scope, Content: "x"}, 3)
+		if !errors.Is(err, ErrNotFound) || strings.Contains(err.Error(), "global one") != explains {
+			t.Errorf("%s: %v", scope, err)
+		}
+	}
+}
+
+// supersedeFails finds nothing to supersede.
+type supersedeFails struct{ fakeStore }
+
+func (*supersedeFails) Replace(context.Context, Memory, int64) (int64, error) {
+	return 0, ErrNotFound
+}
+
+func TestGlobalEntriesAreShownAndLabelled(t *testing.T) {
+	ctx := context.Background()
+	store := &fakeStore{found: []Memory{
+		globalEntry(3, "preference", "small diffs"),
+		{ID: 2, Scope: ScopeProject, ProjectID: 2, Kind: KindFact, Content: "secret"},
+		{ID: 1, Scope: ScopeProject, ProjectID: 1, Kind: KindFact, Content: "mine"},
+	}}
+	store.similar = store.found
+	s := NewService(store)
+
+	got, err := s.Recall(ctx, 1, "x")
+	if want := "#3 [preference, global] small diffs\n#1 [fact] mine\n"; got != want || err != nil {
+		t.Errorf("recall: %q, %v", got, err)
+	}
+	got, err = s.Digest(ctx, 1)
+	if want := digestHeader + "#3 [preference, global] small diffs\n#1 [fact] mine\n"; got != want || err != nil {
+		t.Errorf("digest: %q, %v", got, err)
+	}
+	got, err = s.Digest(ctx, 0)
+	if want := digestHeader + "#3 [preference, global] small diffs\n"; got != want || err != nil {
+		t.Errorf("digest without a project: %q, %v", got, err)
+	}
+	saved, err := s.Remember(ctx, Memory{ProjectID: 1, Content: "small diffs"}, 0)
+	if want := "#3 [preference, global] small diffs\n"; saved.Similar != want || err != nil {
+		t.Errorf("similar: %q, %v", saved.Similar, err)
+	}
+}
+
+func TestDigestPutsExtraGlobalEntriesLast(t *testing.T) {
+	store := &fakeStore{}
+	// Newer global preferences than digestFirst, then the project's own.
+	for i := range 20 {
+		store.found = append(store.found, globalEntry(int64(100-i), "preference", "global"))
+	}
+	store.found = append(store.found,
+		Memory{ID: 2, Scope: ScopeProject, ProjectID: 1, Kind: KindFact, Content: "fact"},
+		Memory{ID: 1, Scope: ScopeProject, ProjectID: 1, Kind: "decision", Content: "decision"})
+
+	got, err := NewService(store).Digest(context.Background(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, line := range strings.Split(strings.TrimSuffix(strings.TrimPrefix(got, digestHeader), "\n"), "\n") {
+		ids = append(ids, strings.Fields(line)[0])
+	}
+	want := "#100 #99 #98 #97 #96 #95 #1 #2 #94 #93 #92 #91 #90 #89 #88 #87 #86 #85 #84 #83 #82 #81"
+	if strings.Join(ids, " ") != want {
+		t.Fatalf("got %v", ids)
 	}
 }

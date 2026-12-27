@@ -36,8 +36,8 @@ func Open(ctx context.Context, dir string) (*Workspace, error) {
 }
 
 // Digest returns the digest of the project of dir; see memory.Service.Digest.
-// It is empty for an unknown project, which is not recorded: a session-start
-// hook runs in every folder that gets opened.
+// An unknown project gets the global entries only, and is not recorded: a
+// session-start hook runs in every folder that gets opened.
 func Digest(ctx context.Context, dir string) (string, error) {
 	db, aliases, err := openDatabase(ctx, dir)
 	if err != nil {
@@ -46,7 +46,7 @@ func Digest(ctx context.Context, dir string) (string, error) {
 	defer db.Close()
 
 	id, err := db.FindProject(ctx, aliases)
-	if err != nil || id == 0 {
+	if err != nil {
 		return "", err
 	}
 	return memory.NewService(db).Digest(ctx, id)
@@ -69,17 +69,22 @@ func openDatabase(ctx context.Context, dir string) (*store.DB, []project.Alias, 
 	return db, aliases, nil
 }
 
-// Remember saves a memory of the project; see memory.Service.Remember.
-func (w *Workspace) Remember(ctx context.Context, kind, text string, supersedes int64) (memory.Saved, error) {
-	return w.service.Remember(ctx, memory.Memory{ProjectID: w.project, Kind: kind, Content: text}, supersedes)
+// Remember saves a memory of the project, or a global one; see
+// memory.Service.Remember.
+func (w *Workspace) Remember(ctx context.Context, kind, text string, global bool, supersedes int64) (memory.Saved, error) {
+	m := memory.Memory{ProjectID: w.project, Kind: kind, Content: text}
+	if global {
+		m.Scope = memory.ScopeGlobal
+	}
+	return w.service.Remember(ctx, m, supersedes)
 }
 
-// Recall searches the project's memories; see memory.Service.Recall.
+// Recall searches the project's and the global memories; see memory.Service.Recall.
 func (w *Workspace) Recall(ctx context.Context, query string) (string, error) {
 	return w.service.Recall(ctx, w.project, query)
 }
 
-// Forget erases one memory of the project.
+// Forget erases one memory of the project, or a global one.
 func (w *Workspace) Forget(ctx context.Context, id int64) error {
 	return w.service.Forget(ctx, w.project, id)
 }

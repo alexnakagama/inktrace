@@ -122,8 +122,15 @@ All projects share one database file, but each memory has exactly one scope:
 Rules:
 
 - inktrace resolves the project from the working directory. Agents never name it.
-- The digest and `recall` return the current project plus global memories. Other
-  projects need an explicit `--all-projects`, with each result labelled.
+- The digest and `recall` return the current project plus global memories,
+  labelled as global. Other projects need an explicit `--all-projects`, with each
+  result labelled.
+- Only a global memory can supersede a global one. A global memory can also
+  supersede one of the current project's.
+- `forget` erases a global memory from any project, for all of them, with no
+  extra flag. An agent allowed to call `forget` without asking can therefore do
+  that.
+- In the digest, global entries after the 6th go last. Its cap does not change.
 - Each project has a permanent id. Paths, git common directories and `origin`
   URLs are aliases of it, so adding a remote later does not orphan memories.
 - Clones and worktrees share a project. Forks with a different `origin` do not.

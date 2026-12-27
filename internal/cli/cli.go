@@ -18,13 +18,14 @@ import (
 const usage = `inktrace: shared memory for AI coding agents
 
 Usage:
-  inktrace remember [--kind decision|fact|preference|gotcha] [--supersedes ID] "text"
+  inktrace remember [--kind decision|fact|preference|gotcha] [--global] [--supersedes ID] "text"
   inktrace recall "words"
   inktrace forget ID
   inktrace mcp    serve these three to agents, over stdin and stdout
   inktrace digest    print a short list of memories, for a session-start hook
 
-Memories belong to the project of the current directory. The database is
+Memories belong to the project of the current directory. Those saved with
+--global show up in every project, and forget erases them for all. The database is
 ~/.local/share/inktrace/inktrace.db, or the file named by INKTRACE_DB.
 `
 
@@ -46,10 +47,12 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet(command, flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	var kind string
+	var global bool
 	var supersedes int64
 	switch command {
 	case "remember":
 		flags.StringVar(&kind, "kind", "", "")
+		flags.BoolVar(&global, "global", false, "")
 		flags.Func("supersedes", "", func(s string) (err error) {
 			supersedes, err = parseID(s)
 			return err
@@ -92,7 +95,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 
-	if err := run(ctx, command, kind, strings.Join(flags.Args(), " "), supersedes, forget, stdout, stderr); err != nil {
+	if err := run(ctx, command, kind, strings.Join(flags.Args(), " "), global, supersedes, forget, stdout, stderr); err != nil {
 		fmt.Fprintf(stderr, "inktrace: %v\n", err)
 		return exitError
 	}
@@ -108,7 +111,7 @@ func parseID(s string) (int64, error) {
 	return id, nil
 }
 
-func run(ctx context.Context, command, kind, text string, supersedes, forget int64, stdout, stderr io.Writer) error {
+func run(ctx context.Context, command, kind, text string, global bool, supersedes, forget int64, stdout, stderr io.Writer) error {
 	dir, err := os.Getwd()
 	if err != nil {
 		return err
@@ -134,7 +137,7 @@ func run(ctx context.Context, command, kind, text string, supersedes, forget int
 	defer ws.Close()
 
 	if command == "remember" {
-		saved, err := ws.Remember(ctx, kind, text, supersedes)
+		saved, err := ws.Remember(ctx, kind, text, global, supersedes)
 		if err != nil {
 			return err
 		}

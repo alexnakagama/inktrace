@@ -1,3 +1,5 @@
+Status: done 2026-12-26
+
 # Global memories: `remember --global`
 
 **Goal:** save a memory once, such as "I prefer small diffs", and have it show up in every project's recall and digest.
