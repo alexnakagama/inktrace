@@ -6,7 +6,8 @@ The CLI and the MCP server can save, search, replace and erase the memories of t
 current project and the global ones, and marks a memory whose files changed. The
 CLI also searches every project on request, prints the session-start digest,
 prunes superseded entries and relinks a moved folder to its memories. It also
-logs the size of each digest and agent recall, and the CLI summarizes them.
+logs the size of each digest and agent recall, and the CLI summarizes them. The
+CLI also connects an agent to inktrace (`setup`).
 Budgets and isolation rules are in
 [decision 0003](decisions/0003-budgeted-curated-memory.md).
 
@@ -14,13 +15,16 @@ Budgets and isolation rules are in
 you, scripts -> CLI --\
                        -> workspace -> memory (core) -> store -> SQLite file
 agents --------> MCP --/       \--> project (which project is this?)
+
+you -> CLI (setup) -> setup -> agent CLI and hook file
 ```
 
 | Package | Responsibility |
 | --- | --- |
 | `cmd/inktrace` | Entry point; calls `cli` |
-| `internal/cli` | Parses `remember`, `recall`, `forget`, `digest`, `prune`, `usage` and `project link`; starts the server for `mcp` |
+| `internal/cli` | Parses `remember`, `recall`, `forget`, `digest`, `prune`, `usage`, `project link` and `setup`; starts the server for `mcp` |
 | `internal/mcp` | `remember`, `recall` and `forget` as MCP tools over stdio, answering in plain text |
+| `internal/setup` | Registers the MCP server with an agent and adds the digest hook to its hook file; no database |
 | `internal/workspace` | Picks the database file and binds it to the project of one directory |
 | `internal/memory` | Core rules: kinds, size limits, recall budget, duplicates and similar entries, scopes and project filter, file hashes and the stale mark, usage log and its summary |
 | `internal/project` | Finds the aliases of the directory: path, git common directory, `origin` URL without credentials; the path is also the root for a memory's files |
@@ -29,7 +33,7 @@ agents --------> MCP --/       \--> project (which project is this?)
 ### Data flow
 
 - **every command or tool call except `digest`, `prune`, `usage`,
-  `project link` and `recall --all-projects`:**
+  `project link`, `setup` and `recall --all-projects`:**
   `project` collects the aliases and `store` resolves them to one project id, creating the project on first use. Aliases of different
   projects, or a changed `origin`, make it fail. The directory is the current one
   for the CLI, and the server's starting folder for MCP, which opens and closes
@@ -132,6 +136,15 @@ agents --------> MCP --/       \--> project (which project is this?)
   beside its cap, how many outputs had an entry cut, and for searches how many
   found nothing. It works outside a project. `cut` can be too low, since a search
   returns at most 50 results and the digest picks from at most 200 entries.
+- **setup** (`inktrace setup claude|codex`, CLI only): needs the agent's CLI and
+  `inktrace` on `PATH`, and opens no database. It reads the agent's hook file
+  first, so a malformed one fails before anything changes. It then registers the
+  server with `claude mcp add --scope user`, where "already exists" means
+  already registered, or with `codex mcp add`, only after `codex mcp get` finds
+  no server, since adding again would drop the entry's other settings. Last, it
+  writes the hook file through a temporary file and a rename, following
+  symlinks and keeping the file's mode. Any other answer from the agent's CLI is
+  an error that shows its output.
 - **forget:** `store` deletes the one memory with that id, of the project or
   global, superseded or not, and
   overwrites its text in the database and search index, then truncates the WAL.

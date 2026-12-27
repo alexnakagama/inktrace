@@ -17,6 +17,8 @@ func isolate(t *testing.T) string {
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	t.Setenv("GIT_CEILING_DIRECTORIES", root)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("CODEX_HOME", "")
 	return root
 }
 
@@ -378,6 +380,10 @@ func TestErrors(t *testing.T) {
 		{[]string{"usage", "here"}, exitUsage},
 		{[]string{"usage", "--dry-run"}, exitUsage},
 		{[]string{"digest", "--kind", "fact"}, exitUsage},
+		{[]string{"setup"}, exitUsage},
+		{[]string{"setup", "cursor"}, exitUsage},
+		{[]string{"setup", "claude", "codex"}, exitUsage},
+		{[]string{"setup", "--global", "claude"}, exitUsage},
 		{[]string{"forget"}, exitUsage},
 		{[]string{"forget", "1", "2"}, exitUsage},
 		{[]string{"forget", "one"}, exitUsage},
@@ -416,6 +422,32 @@ func TestErrors(t *testing.T) {
 	}
 	if code, out, _ := runIn(t, root, "help"); code != exitOK || out != usage {
 		t.Errorf("help: %d %q", code, out)
+	}
+}
+
+func TestSetup(t *testing.T) {
+	root := isolate(t)
+	bin := t.TempDir()
+	for _, name := range []string{"codex", "inktrace"} {
+		// The fake codex says the server is already registered.
+		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bin)
+
+	hookFile := filepath.Join(root, "home", ".codex", "hooks.json")
+	for _, hook := range []string{"added to", "already there in"} {
+		want := "MCP server: already there\nsession-start hook: " + hook + " " + hookFile + "\n" + codexNotes
+		if code, out, errOut := runIn(t, root, "setup", "codex"); code != exitOK || out != want || errOut != "" {
+			t.Errorf("setup: %d %q %q, want %q", code, out, errOut, want)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(root, "t.db")); !os.IsNotExist(err) {
+		t.Errorf("setup opened the database: %v", err)
+	}
+	if code, out, errOut := runIn(t, root, "setup", "claude"); code != exitError || out != "" || errOut == "" {
+		t.Errorf("no claude: %d %q %q", code, out, errOut)
 	}
 }
 

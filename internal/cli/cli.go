@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/alexnakagama/inktrace/internal/mcp"
+	"github.com/alexnakagama/inktrace/internal/setup"
 	"github.com/alexnakagama/inktrace/internal/workspace"
 )
 
@@ -31,6 +32,7 @@ Usage:
   inktrace usage    summarize the sizes of recent digests and agent recalls
   inktrace project link [--merge] OLD_PATH
       give this moved folder the memories saved at its old path
+  inktrace setup claude|codex    connect an agent: the MCP server and the digest hook
 
 --file names a file the memory is about, up to 5 times; recall and digest mark
 the memory "may be stale" once one of them changes. recall --all-projects does
@@ -89,7 +91,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		}
 		args = args[1:]
 		flags.BoolVar(&merge, "merge", false, "")
-	case "forget", "mcp", "digest", "usage":
+	case "forget", "mcp", "digest", "usage", "setup":
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, usage)
 		return exitOK
@@ -114,6 +116,11 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	case command == "project":
 		if flags.NArg() != 1 {
 			fmt.Fprintf(stderr, "inktrace: project link takes one old path, after any flags\n\n%s", usage)
+			return exitUsage
+		}
+	case command == "setup":
+		if flags.NArg() != 1 {
+			fmt.Fprintf(stderr, "inktrace: setup takes one agent, claude or codex\n\n%s", usage)
 			return exitUsage
 		}
 	case command == "forget":
@@ -145,10 +152,17 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		err = usageReport(ctx, stdout, stderr)
 	case command == "project":
 		err = link(ctx, flags.Arg(0), merge, stdout)
+	case command == "setup":
+		// Setup touches no memories, so it opens no database.
+		err = setupAgent(ctx, flags.Arg(0), stdout)
 	case command == "recall" && allProjects:
 		err = recallAll(ctx, strings.Join(flags.Args(), " "), id, stdout, stderr)
 	default:
 		err = run(ctx, command, kind, strings.Join(flags.Args(), " "), global, supersedes, id, files, stdout, stderr)
+	}
+	if errors.Is(err, setup.ErrUnknownAgent) {
+		fmt.Fprintf(stderr, "inktrace: %v\n\n%s", err, usage)
+		return exitUsage
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "inktrace: %v\n", err)
@@ -156,6 +170,32 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	return exitOK
 }
+
+func setupAgent(ctx context.Context, agent string, stdout io.Writer) error {
+	result, err := setup.Run(ctx, agent)
+	if err != nil {
+		return err
+	}
+	server, hook := "already there", "already there in"
+	if result.Registered {
+		server = "added"
+	}
+	if result.HookAdded {
+		hook = "added to"
+	}
+	fmt.Fprintf(stdout, "MCP server: %s\nsession-start hook: %s %s\n", server, hook, result.HookFile)
+	if agent == "codex" {
+		fmt.Fprint(stdout, codexNotes)
+	}
+	return nil
+}
+
+const codexNotes = `
+Codex skips a new or changed hook until you trust it: run /hooks in Codex.
+For codex exec, you may need default_tools_approval_mode = "approve" under
+[mcp_servers.inktrace] in Codex's config. It lets Codex call every tool, forget
+included, without asking. Setup does not set it.
+`
 
 // parseID reads a memory id written as 12 or #12.
 func parseID(s string) (int64, error) {

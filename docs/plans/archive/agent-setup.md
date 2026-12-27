@@ -1,3 +1,5 @@
+Status: done 2026-12-27
+
 # Agent setup command
 **Goal:** `inktrace setup claude|codex` registers the MCP server and adds the session-start digest hook, replacing the manual steps in `AGENTS.md`. Safe to run again.
 **ADR:** none; related: [0003](../../decisions/0003-budgeted-curated-memory.md) (MCP first, two weeks of real use)

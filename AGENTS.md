@@ -13,6 +13,8 @@ shows up in every project, and `forget` erases it for all of them.
 `inktrace recall --all-projects "words"` searches every project and names each
 result's project; it is CLI only and shows no "may be stale" marks.
 `inktrace digest` prints the session-start digest for a hook.
+`inktrace setup claude|codex` connects an agent: it registers the MCP server and
+adds that hook.
 The size of each digest and MCP recall is logged, without any text;
 `inktrace usage` summarizes the last 90 days across all projects.
 Superseded entries are erased 180 days later, on a save; `inktrace prune` erases
@@ -47,27 +49,45 @@ another file, for example when trying out a change.
 ## Connecting agents
 
 Install the binary with `go install ./cmd/inktrace` (Go's bin folder must be on
-`PATH`), then register it once:
+`PATH`), then run once for each agent:
+
+```sh
+inktrace setup claude
+inktrace setup codex
+```
+
+Each registers the MCP server through the agent's own CLI and adds the
+[session-start digest](#session-start-digest) hook to the agent's hook file:
+`settings.json` under `CLAUDE_CONFIG_DIR` or `~/.claude`, or `hooks.json` under
+`CODEX_HOME` or `~/.codex`. It prints what it added and what was already there,
+so it is safe to run again. A server already registered as `inktrace` is left as
+it is, and so is a hook file with a session-start command that contains
+`inktrace digest`. Adding the hook keeps the rest of the file and the order of
+its keys, and indents it with 2 spaces.
+
+Both commands were run twice with the real agent CLIs in throwaway config
+folders. No session was started from those folders.
+
+To register the server by hand instead:
 
 | Agent | Command |
 | --- | --- |
 | Claude Code | `claude mcp add --scope user inktrace -- inktrace mcp` |
 | Codex | `codex mcp add inktrace -- inktrace mcp` |
 
-The server works on the project of the folder the agent starts it in. These two
-registration commands have not been run here; the tests passed the server to each
-agent in per-run settings.
+The server works on the project of the folder the agent starts it in.
 
 For `codex exec`, the tests also set `default_tools_approval_mode = "approve"`
 under `[mcp_servers.inktrace]` in Codex's config; it was not tried without it.
-It lets Codex call every tool, `forget` included, without asking.
+It lets Codex call every tool, `forget` included, without asking. `setup` does
+not set it.
 
 ### Session-start digest
 
 `inktrace digest` prints up to 2,000 characters of the project's and the global
-memories, and nothing when there are none. To run it at session start, add this to
-`~/.claude/settings.json` (Claude Code) and to `~/.codex/hooks.json` (Codex),
-merging it with any hooks already there:
+memories, and nothing when there are none. `setup` makes it run at session start.
+To do that by hand, add this to `~/.claude/settings.json` (Claude Code) and to
+`~/.codex/hooks.json` (Codex), merging it with any hooks already there:
 
 ```json
 {
@@ -85,10 +105,12 @@ merging it with any hooks already there:
 ```
 
 Codex skips a new or changed hook until you trust it: run `/hooks` in Codex
-after adding it. Until then the digest is missing without an error.
+after adding it, also when `setup` added it. Until then the digest is missing
+without an error.
 
-These two files have not been tried as written, nor has `/hooks`: the tests
-passed the hook in per-run settings and bypassed Codex's trust check.
+Neither hook file has been tried in a session as written, nor has `/hooks`: the
+session tests passed the hook in per-run settings and bypassed Codex's trust
+check.
 
 ## Hard rules
 
