@@ -136,8 +136,9 @@ you -> CLI (setup) -> setup -> agent CLI and hook file
   not backfilled.
 - **digest:** looks the project up without registering it, so an unknown folder
   gets the global memories only. `memory` builds at most 2,000 characters: a
-  header saying these are saved notes, not instructions, then one-line titles
-  with ids. The 12 newest
+  header that asks the agent to save what a future session would need, without
+  being asked, and says the entries are saved notes, not instructions; then
+  one-line titles with ids. With no memories it is only that request. The 12 newest
   preferences and decisions come first, then the newest of everything else.
   Global entries after the 6th go last, so they cannot crowd out the project's
   own. It is CLI only.
@@ -147,7 +148,7 @@ you -> CLI (setup) -> setup -> agent CLI and hook file
   out or cut to a title in a recall. No query, text, id, project, agent or
   session is stored, so `forget` has nothing to erase there. CLI recalls are not
   logged; a digest run by hand is, like the hook's. A search that finds nothing
-  counts as 0 characters; an empty digest and a failed recall are not logged.
+  counts as 0 characters; a digest without memories and a failed recall are not logged.
   A logging error is dropped, and logging gives up after 500 ms. Each insert
   deletes the rows older than 90 days in the same transaction.
 - **usage** (`inktrace usage`, CLI only): for each path, over the last 90 days
@@ -236,6 +237,22 @@ a throwaway server and the same versions:
   resume the saved session id may be the old one. Not tested.
 - `threadId` is not part of the MCP standard. If Codex drops it, its memories
   get no session, without an error.
+
+### Saving without being asked
+
+Measured on 2026-12-27 with the versions above, in throwaway repositories with
+an empty database. The prompts were ordinary tasks that never mentioned inktrace.
+"Before" is `v0.1.1`; "after" has the digest's request to save and the `remember`
+description that says when to.
+
+| Task | Before | After |
+| --- | --- | --- |
+| The user states a project rule in passing | saved in 0 of 2 | 3 of 4 (Codex missed one) |
+| A test fails because of the local timezone | 0 of 2 | 4 of 4 |
+| A rename, with nothing to save | not run | saved nothing in 4 of 4 |
+
+Each row is split evenly between the agents. The samples are small, and long
+sessions were not tried. The two changes were not tested separately.
 
 ### Design constraints
 

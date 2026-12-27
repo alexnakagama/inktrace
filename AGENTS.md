@@ -94,8 +94,9 @@ not set it.
 
 ### Session-start digest
 
-`inktrace digest` prints up to 2,000 characters of the project's and the global
-memories, and nothing when there are none. `setup` makes it run at session start.
+`inktrace digest` prints up to 2,000 characters: a reminder to save what a future
+session would need, then the project's and the global memories. With no memories
+it prints only the reminder. `setup` makes it run at session start.
 To do that by hand, add this to `~/.claude/settings.json` (Claude Code) and to
 `~/.codex/hooks.json` (Codex), merging it with any hooks already there:
 

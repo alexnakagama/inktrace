@@ -253,7 +253,7 @@ func TestDigest(t *testing.T) {
 	if want := "#2 [fact] the server port is 8080\n"; entries != want {
 		t.Errorf("entries: %q, want %q", entries, want)
 	}
-	if code, out, errOut := runIn(t, t.TempDir(), "digest"); code != exitOK || out != "" || errOut != "" {
+	if code, out, errOut := runIn(t, t.TempDir(), "digest"); code != exitOK || !strings.Contains(out, "remember tool") || strings.Count(out, "\n") != 1 || errOut != "" {
 		t.Errorf("unknown folder: %d %q %q", code, out, errOut)
 	}
 }

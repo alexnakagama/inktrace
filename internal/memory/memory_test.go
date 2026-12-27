@@ -650,7 +650,7 @@ func TestDigestBudget(t *testing.T) {
 
 func TestDigestEmptyAndErrors(t *testing.T) {
 	ctx := context.Background()
-	if got, err := NewService(&fakeStore{}).Digest(ctx, 1); got != "" || err != nil {
+	if got, err := NewService(&fakeStore{}).Digest(ctx, 1); got != digestIntro+"\n" || err != nil {
 		t.Errorf("no memories: got %q, %v", got, err)
 	}
 	if _, err := NewService(&fakeStore{}).Digest(ctx, -1); err == nil {

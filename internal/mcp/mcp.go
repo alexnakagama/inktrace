@@ -34,7 +34,9 @@ type forgetInput struct {
 func NewServer(dir string) *sdk.Server {
 	s := sdk.NewServer(&sdk.Implementation{Name: "inktrace", Version: version.String()}, nil)
 	addTool(s, dir, "remember",
-		"Save a lasting note about this project, shared with other coding agents: a decision, fact, preference or gotcha.",
+		"Save a lasting note for future sessions and other coding agents. Use it without being asked, as soon as you learn something they would need: "+
+			"a decision and why, a gotcha that cost time, a preference the user states. "+
+			"Skip what the code, docs or git already show. Never save secrets.",
 		func(ctx context.Context, ws *workspace.Workspace, in rememberInput) (string, error) {
 			saved, err := ws.Remember(ctx, in.Kind, in.Text, in.Global, in.Supersedes, in.Files)
 			if err != nil {

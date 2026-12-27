@@ -89,6 +89,10 @@ Estimates assume about 4 characters per token.
 
 - The digest lists preferences and decisions first, then recent items, as one-line
   titles with ids. With no memories, it prints nothing.
+  **Amended 2026-12-27:** it starts by asking the agent to save what a future
+  session would need, without being asked, and prints that also with no memories.
+  The `remember` description says when to save. Before, agents saved nothing
+  unless told to; see [architecture](../architecture.md#saving-without-being-asked).
 - `recall` returns the best matches in full until the budget is used, then titles
   only. One call is usually enough; `recall` with an id fetches a full entry.
 - Output is plain text with short ids. Session, commit and file details appear
