@@ -467,9 +467,7 @@ func (d *DB) erase(ctx context.Context, query string, args ...any) (int, error) 
 		return 0, err
 	}
 	defer tx.Rollback()
-	// Without this, FTS5 keeps the words of a deleted entry in its index.
-	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO memories_fts (memories_fts, rank) VALUES ('secure-delete', 1)`); err != nil {
+	if err := secureDelete(ctx, tx); err != nil {
 		return 0, err
 	}
 	res, err := tx.ExecContext(ctx, query, args...)
@@ -483,11 +481,23 @@ func (d *DB) erase(ctx context.Context, query string, args ...any) (int, error) 
 	if err := tx.Commit(); err != nil {
 		return 0, err
 	}
-	// The WAL still holds the old pages. The entries are already deleted, so a
-	// checkpoint blocked by another process is not an error: a later one will
-	// clear them.
-	_, _ = d.db.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`)
+	d.truncateWAL(ctx)
 	return int(n), nil
+}
+
+// secureDelete makes the deletes that follow remove words from the search index.
+func secureDelete(ctx context.Context, e execer) error {
+	// Without this, FTS5 keeps the words of a deleted entry in its index.
+	_, err := e.ExecContext(ctx,
+		`INSERT INTO memories_fts (memories_fts, rank) VALUES ('secure-delete', 1)`)
+	return err
+}
+
+// truncateWAL drops the old pages the WAL still holds after a delete.
+func (d *DB) truncateWAL(ctx context.Context) {
+	// The delete is already committed, so a checkpoint blocked by another
+	// process is not an error: a later one will clear them.
+	_, _ = d.db.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`)
 }
 
 // Get returns one current memory of the project or a global one, returning

@@ -40,6 +40,10 @@ After moving a repository without a remote, run
 back; `--merge` also keeps any saved there since the move.
 `inktrace projects` lists every project that has memories, with its path, count
 and last save, and counts the global ones; it is CLI only.
+`inktrace project forget [--yes] NAME` erases a project and all its memories from
+any folder, also when its own folder is gone; without `--yes` it only reports
+them and exits 1. Clones lose them too, running agents in that project need a
+restart, and importing an older export brings it back. It is CLI only.
 `inktrace version` (or `--version`) prints the version, which the MCP server also
 reports. See the [README](README.md) for installing. The first release is
 `v0.1.1`; `v0.1.0` is only a tag, because its release workflow failed.

@@ -1,3 +1,4 @@
+Status: done 2026-12-27
 # Forget a project (`inktrace project forget [--yes] NAME`)
 **Goal:** Erase one project and all its memories for good, from any folder, also when its own folder is gone.   **ADR:** `docs/decisions/0003-budgeted-curated-memory.md` (no change needed)
 

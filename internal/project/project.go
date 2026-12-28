@@ -116,6 +116,33 @@ func MovedPath(path string) (string, error) {
 	if !errors.Is(err, fs.ErrNotExist) {
 		return "", fmt.Errorf("moved path: %w", err)
 	}
+	path, err = resolveParent(path)
+	if err != nil {
+		return "", fmt.Errorf("moved path: %w", err)
+	}
+	return path, nil
+}
+
+// RecordedPath returns the form Detect gave to path, whether or not anything is
+// still there: resolved if it exists, else as MovedPath resolves it.
+func RecordedPath(path string) (string, error) {
+	path, err := filepath.Abs(path)
+	if err != nil {
+		return "", fmt.Errorf("recorded path: %w", err)
+	}
+	resolved, err := filepath.EvalSymlinks(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		resolved, err = resolveParent(path)
+	}
+	if err != nil {
+		return "", fmt.Errorf("recorded path: %w", err)
+	}
+	return resolved, nil
+}
+
+// resolveParent resolves symlinks in the deepest existing parent of an absolute
+// path and keeps the rest as given.
+func resolveParent(path string) (string, error) {
 	parent, rest := filepath.Dir(path), filepath.Base(path)
 	for {
 		resolved, err := filepath.EvalSymlinks(parent)
@@ -124,7 +151,7 @@ func MovedPath(path string) (string, error) {
 		}
 		// The root always exists, so this ends.
 		if !errors.Is(err, fs.ErrNotExist) {
-			return "", fmt.Errorf("moved path: %w", err)
+			return "", err
 		}
 		parent, rest = filepath.Dir(parent), filepath.Join(filepath.Base(parent), rest)
 	}

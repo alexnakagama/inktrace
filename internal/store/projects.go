@@ -186,6 +186,112 @@ func (d *DB) linkProject(ctx context.Context, oldPath string, aliases []project.
 	return moved, tx.Commit()
 }
 
+// ForgottenProject is what ForgetProject erased, or would erase.
+type ForgottenProject struct {
+	// Current and superseded entries.
+	Memories, Superseded int
+	Aliases              []project.Alias
+}
+
+// ForgetProject erases one project with its aliases and memories, leaving the
+// global ones. The project is the one with an alias equal to name, or with the
+// folder path, which must be absolute and clean, or empty. A project without
+// aliases is named "project N". It fails unless exactly one project matches. With
+// dryRun it erases nothing.
+func (d *DB) ForgetProject(ctx context.Context, name, path string, dryRun bool) (ForgottenProject, error) {
+	forgotten, err := d.forgetProject(ctx, name, path, dryRun)
+	if err != nil {
+		return ForgottenProject{}, fmt.Errorf("forget project: %w", fullError(err))
+	}
+	return forgotten, nil
+}
+
+func (d *DB) forgetProject(ctx context.Context, name, path string, dryRun bool) (ForgottenProject, error) {
+	var f ForgottenProject
+	tx, err := d.db.BeginTx(ctx, nil)
+	if err != nil {
+		return f, err
+	}
+	defer tx.Rollback()
+
+	id, err := namedProject(ctx, tx, name, path)
+	if err != nil {
+		return f, err
+	}
+	err = tx.QueryRowContext(ctx, `
+		SELECT count(*) FILTER (WHERE superseded_by IS NULL),
+			count(*) FILTER (WHERE superseded_by IS NOT NULL)
+		FROM memories WHERE project_id = ?`, id).Scan(&f.Memories, &f.Superseded)
+	if err != nil {
+		return f, err
+	}
+	rows, err := tx.QueryContext(ctx,
+		`SELECT kind, value FROM project_aliases WHERE project_id = ? ORDER BY kind, value`, id)
+	if err != nil {
+		return f, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var a project.Alias
+		if err := rows.Scan(&a.Kind, &a.Value); err != nil {
+			return f, err
+		}
+		f.Aliases = append(f.Aliases, a)
+	}
+	if err := rows.Err(); err != nil {
+		return f, err
+	}
+	if dryRun {
+		return f, nil
+	}
+
+	// Also without memories: the aliases hold paths and URLs.
+	if err := secureDelete(ctx, tx); err != nil {
+		return f, err
+	}
+	for _, query := range []string{
+		`DELETE FROM memories WHERE project_id = ?`,
+		`DELETE FROM project_aliases WHERE project_id = ?`,
+		`DELETE FROM projects WHERE id = ?`,
+	} {
+		if _, err := tx.ExecContext(ctx, query, id); err != nil {
+			return f, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return f, err
+	}
+	d.truncateWAL(ctx)
+	return f, nil
+}
+
+// namedProject returns the id of the one project that name or path stands for.
+func namedProject(ctx context.Context, tx *sql.Tx, name, path string) (int64, error) {
+	// An empty path matches nothing: no alias is empty or relative.
+	gitDir := ""
+	if path != "" {
+		gitDir = filepath.Join(path, ".git")
+	}
+	found, err := queryColumn[int64](ctx, tx,
+		`SELECT project_id FROM project_aliases
+		WHERE value = ?1 OR (kind = ?2 AND value = ?3) OR (kind = ?4 AND value IN (?3, ?5))
+		UNION
+		SELECT id FROM projects
+		WHERE 'project ' || id = ?1
+			AND NOT EXISTS (SELECT 1 FROM project_aliases WHERE project_id = projects.id)`,
+		name, project.KindPath, path, project.KindGitDir, gitDir)
+	if err != nil {
+		return 0, err
+	}
+	if len(found) == 0 {
+		return 0, fmt.Errorf("no project known as %q", name)
+	}
+	if len(found) > 1 {
+		return 0, fmt.Errorf("more than one project known as %q", name)
+	}
+	return found[0], nil
+}
+
 func queryColumn[T any](ctx context.Context, tx *sql.Tx, query string, args ...any) ([]T, error) {
 	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {

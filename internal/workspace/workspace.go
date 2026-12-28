@@ -252,6 +252,26 @@ func LinkProject(ctx context.Context, dir, oldPath string, merge bool) (int, err
 	return db.LinkProject(ctx, oldPath, aliases, merge)
 }
 
+// ForgetProject erases the project called name, or with dryRun only reports it;
+// see store.DB.ForgetProject. name may also be a folder, relative or through a
+// symlink, that need not exist any more. Like Prune, it needs no project.
+func ForgetProject(ctx context.Context, name string, dryRun bool) (store.ForgottenProject, error) {
+	// An empty name would resolve to the current folder. A name that is no
+	// path, such as an origin, may fail to resolve and still match as it is.
+	path := ""
+	if name != "" {
+		if resolved, err := project.RecordedPath(name); err == nil {
+			path = resolved
+		}
+	}
+	db, err := openStore(ctx)
+	if err != nil {
+		return store.ForgottenProject{}, err
+	}
+	defer db.Close()
+	return db.ForgetProject(ctx, name, path, dryRun)
+}
+
 // newService returns the core for the project of dir, which names files
 // relative to it.
 func newService(db *store.DB, aliases []project.Alias, dir string) *memory.Service {

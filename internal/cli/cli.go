@@ -41,6 +41,8 @@ Usage:
   inktrace usage    summarize the sizes of recent digests and agent recalls
   inktrace project link [--merge] OLD_PATH
       give this moved folder the memories saved at its old path
+  inktrace project forget [--yes] NAME
+      erase a project and all its memories for good; without --yes only report them
   inktrace projects    list every project that has memories, with its path and count
   inktrace setup claude|codex    connect an agent: the MCP server and the digest hook
   inktrace setup --remove claude|codex    disconnect it; memories stay
@@ -91,9 +93,10 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet(command, flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	var kind string
-	var global, dryRun, merge, allProjects, onlyStale, remove bool
+	var global, dryRun, merge, yes, allProjects, onlyStale, remove bool
 	var supersedes, id int64
 	var files []string
+	var projectCommand string
 	idFlag := func(target *int64) func(string) error {
 		return func(s string) (err error) {
 			*target, err = parseID(s)
@@ -118,12 +121,18 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	case "prune", "import":
 		flags.BoolVar(&dryRun, "dry-run", false, "")
 	case "project":
-		if len(args) == 0 || args[0] != "link" {
-			fmt.Fprintf(stderr, "inktrace: the only project command is link\n\n%s", usage)
+		if len(args) != 0 {
+			projectCommand, args = args[0], args[1:]
+		}
+		switch projectCommand {
+		case "link":
+			flags.BoolVar(&merge, "merge", false, "")
+		case "forget":
+			flags.BoolVar(&yes, "yes", false, "")
+		default:
+			fmt.Fprintf(stderr, "inktrace: the project commands are link and forget\n\n%s", usage)
 			return exitUsage
 		}
-		args = args[1:]
-		flags.BoolVar(&merge, "merge", false, "")
 	case "setup":
 		flags.BoolVar(&remove, "remove", false, "")
 	case "confirm", "forget", "export", "mcp", "digest", "seed", "usage", "projects", "doctor", "version", "--version":
@@ -151,7 +160,11 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		}
 	case command == "project":
 		if flags.NArg() != 1 {
-			fmt.Fprintf(stderr, "inktrace: project link takes one old path, after any flags\n\n%s", usage)
+			what := "old path"
+			if projectCommand == "forget" {
+				what = "name"
+			}
+			fmt.Fprintf(stderr, "inktrace: project %s takes one %s, after any flags\n\n%s", projectCommand, what, usage)
 			return exitUsage
 		}
 	case command == "setup":
@@ -206,6 +219,8 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		err = usageReport(ctx, stdout, stderr)
 	case command == "projects":
 		err = listProjects(ctx, stdout, stderr)
+	case command == "project" && projectCommand == "forget":
+		err = forgetProject(ctx, flags.Arg(0), yes, stdout, stderr)
 	case command == "project":
 		err = link(ctx, flags.Arg(0), merge, stdout)
 	case command == "setup":
@@ -222,8 +237,8 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	default:
 		err = run(ctx, command, kind, strings.Join(flags.Args(), " "), global, supersedes, id, files, onlyStale, stdout, stderr)
 	}
-	if errors.Is(err, errSkipped) || errors.Is(err, errProblems) {
-		// importFile and doctor already said what is wrong.
+	if errors.Is(err, errSkipped) || errors.Is(err, errProblems) || errors.Is(err, errNotConfirmed) {
+		// importFile, doctor and forgetProject already said what is wrong.
 		return exitError
 	}
 	if errors.Is(err, setup.ErrUnknownAgent) {
@@ -445,6 +460,34 @@ func listProjects(ctx context.Context, stdout, stderr io.Writer) error {
 		return err
 	}
 	return writeFound(found, stdout, stderr)
+}
+
+// errNotConfirmed means forgetProject only reported, for lack of --yes.
+var errNotConfirmed = errors.New("not confirmed")
+
+// forgetProject names its project, so it does not look for the current one.
+func forgetProject(ctx context.Context, name string, yes bool, stdout, stderr io.Writer) error {
+	forgotten, err := workspace.ForgetProject(ctx, name, !yes)
+	if err != nil {
+		return err
+	}
+	verb := "would erase"
+	if yes {
+		verb = "erased"
+	}
+	var report strings.Builder
+	fmt.Fprintf(&report, "%s %d memories and %d superseded entries of:\n", verb, forgotten.Memories, forgotten.Superseded)
+	for _, alias := range forgotten.Aliases {
+		fmt.Fprintf(&report, "  %q\n", alias.Value)
+	}
+	if _, err := io.WriteString(stdout, report.String()); err != nil {
+		return err
+	}
+	if !yes {
+		fmt.Fprintln(stderr, "inktrace: nothing erased; add --yes to erase it")
+		return errNotConfirmed
+	}
+	return nil
 }
 
 func link(ctx context.Context, oldPath string, merge bool, stdout io.Writer) error {

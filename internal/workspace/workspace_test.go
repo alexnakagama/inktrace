@@ -183,6 +183,66 @@ func TestLinkProject(t *testing.T) {
 	}
 }
 
+func TestForgetProject(t *testing.T) {
+	root := isolate(t)
+	ctx := context.Background()
+	real := filepath.Join(root, "real")
+	link := filepath.Join(root, "link")
+	if err := os.Mkdir(real, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(t.TempDir())
+
+	for _, tt := range []struct {
+		name    string
+		removed bool
+		// given is the name of the project, from its folder's path.
+		given func(dir string) string
+	}{
+		{"present", false, func(dir string) string { return dir }},
+		{"deleted", true, func(dir string) string { return dir }},
+		{"symlink", false, func(dir string) string { return filepath.Join(link, filepath.Base(dir)) }},
+		{"deleted behind a symlink", true, func(dir string) string { return filepath.Join(link, filepath.Base(dir)) }},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := filepath.Join(real, strings.ReplaceAll(tt.name, " ", "-"))
+			if err := os.Mkdir(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := open(t, dir).Remember(ctx, "gotcha", "token lives in vault", false, 0, nil); err != nil {
+				t.Fatalf("remember: %v", err)
+			}
+			if tt.removed {
+				if err := os.Remove(dir); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, dryRun := range []bool{true, false} {
+				got, err := ForgetProject(ctx, tt.given(dir), dryRun)
+				if err != nil || got.Memories != 1 {
+					t.Fatalf("dry run %v: %+v, %v", dryRun, got, err)
+				}
+			}
+			if got, err := ForgetProject(ctx, tt.given(dir), true); err == nil {
+				t.Errorf("forgotten project still there: %+v", got)
+			}
+		})
+	}
+
+	// An empty name is not the current folder.
+	here := t.TempDir()
+	t.Chdir(here)
+	if _, err := open(t, here).Remember(ctx, "gotcha", "token lives in vault", false, 0, nil); err != nil {
+		t.Fatalf("remember: %v", err)
+	}
+	if got, err := ForgetProject(ctx, "", false); err == nil {
+		t.Errorf("empty name: %+v", got)
+	}
+}
+
 func TestStaleMark(t *testing.T) {
 	for _, tt := range []struct {
 		name string

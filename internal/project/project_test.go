@@ -217,6 +217,27 @@ func TestMovedPath(t *testing.T) {
 	}
 }
 
+func TestRecordedPath(t *testing.T) {
+	root := isolate(t)
+	real := mkdir(t, filepath.Join(root, "real"))
+	link := filepath.Join(root, "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Chdir(real)
+	for name, tc := range map[string]struct{ path, want string }{
+		"existing": {real, real},
+		"symlink":  {link, real},
+		"relative": {".", real},
+		"gone":     {filepath.Join(link, "a", "b"), filepath.Join(real, "a", "b")},
+	} {
+		if got, err := project.RecordedPath(tc.path); got != tc.want || err != nil {
+			t.Errorf("%s: %q, %v, want %q", name, got, err, tc.want)
+		}
+	}
+}
+
 func TestHead(t *testing.T) {
 	ctx := context.Background()
 	root := isolate(t)

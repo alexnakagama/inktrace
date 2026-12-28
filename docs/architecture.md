@@ -26,7 +26,7 @@ you -> CLI (doctor) -> setup (agents, binary) and workspace (database, project)
 | Package | Responsibility |
 | --- | --- |
 | `cmd/inktrace` | Entry point; calls `cli` |
-| `internal/cli` | Parses `remember`, `recall`, `list`, `confirm`, `forget`, `digest`, `seed`, `prune`, `usage`, `export`, `import`, `project link`, `projects`, `setup`, `doctor` and `version`; starts the server for `mcp` |
+| `internal/cli` | Parses `remember`, `recall`, `list`, `confirm`, `forget`, `digest`, `seed`, `prune`, `usage`, `export`, `import`, `project link`, `project forget`, `projects`, `setup`, `doctor` and `version`; starts the server for `mcp` |
 | `internal/mcp` | `remember`, `recall` and `forget` as MCP tools over stdio, answering in plain text |
 | `internal/setup` | Registers the MCP server with an agent and adds the digest hook to its hook file, removes both, and checks both and the `inktrace` on `PATH`; no database |
 | `internal/workspace` | Picks the database file and binds it to the project of one directory |
@@ -38,8 +38,8 @@ you -> CLI (doctor) -> setup (agents, binary) and workspace (database, project)
 ### Data flow
 
 - **every command or tool call except `digest`, `seed`, `list`, `prune`,
-  `usage`, `export`, `import`, `project link`, `projects`, `setup`, `doctor`,
-  `version` and `recall --all-projects`:**
+  `usage`, `export`, `import`, `project link`, `project forget`, `projects`,
+  `setup`, `doctor`, `version` and `recall --all-projects`:**
   `project` collects the aliases and `store` resolves them to one project id, creating the project on first use. Aliases of different
   projects, or a changed `origin`, make it fail. The directory is the current one
   for the CLI, and the server's starting folder for MCP, which opens and closes
@@ -96,6 +96,18 @@ you -> CLI (doctor) -> setup (agents, binary) and workspace (database, project)
   entries; a merge cannot be undone. It also fails if something still exists at
   `OLD_PATH`, no project or more than one is known there, or the `origin` URLs
   differ, even with `--merge`.
+- **project forget** (`inktrace project forget [--yes] NAME`, CLI only): erases
+  one project with its aliases and all its memories, superseded ones included;
+  global memories stay. `NAME` must equal a recorded path, git directory or
+  `origin` URL, or be `project N` for a project with none. A relative or symlinked
+  path is resolved first, and the folder need not exist; a subfolder is not found.
+  If no project or more than one matches, it fails. In one transaction, `store`
+  counts and deletes, the same way `forget` does. Without `--yes` it only prints
+  the counts and every alias, and exits 1. Clones share the project, so they lose
+  its memories too. An MCP server already running there keeps the old id, so its
+  next save should fail until the agent restarts. A later save from the folder
+  starts a new project, and importing an older export brings the old one back. It
+  works from any folder and neither detects nor records a project.
 - **projects** (`inktrace projects`, CLI only): one line per project that has
   current memories, as in `/home/me/api: 12 memories, last saved 2026-12-20`,
   newest save first, then one for the global memories if there are any. The date

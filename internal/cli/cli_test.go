@@ -552,6 +552,36 @@ func TestProjectLink(t *testing.T) {
 	}
 }
 
+func TestProjectForget(t *testing.T) {
+	root := isolate(t)
+	dir := filepath.Join(root, "gone")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"remember", "old port"}, {"remember", "--supersedes", "1", "new port"}} {
+		if code, _, errOut := runIn(t, dir, args...); code != exitOK {
+			t.Fatalf("%q: %d %q", args, code, errOut)
+		}
+	}
+	report := fmt.Sprintf(" 1 memories and 1 superseded entries of:\n  %q\n", dir)
+
+	code, out, errOut := runIn(t, root, "project", "forget", dir)
+	if code != exitError || out != "would erase"+report || errOut != "inktrace: nothing erased; add --yes to erase it\n" {
+		t.Errorf("without --yes: %d %q %q", code, out, errOut)
+	}
+	if code, out, errOut := runIn(t, dir, "recall", "port"); code != exitOK || !strings.Contains(out, "new port") {
+		t.Errorf("recall: %d %q %q, want the memory intact", code, out, errOut)
+	}
+
+	code, out, errOut = runIn(t, root, "project", "forget", "--yes", dir)
+	if code != exitOK || out != "erased"+report || errOut != "" {
+		t.Errorf("with --yes: %d %q %q", code, out, errOut)
+	}
+	if code, out, errOut := runIn(t, root, "projects"); code != exitOK || strings.Contains(out, dir) {
+		t.Errorf("projects: %d %q %q, want the project gone", code, out, errOut)
+	}
+}
+
 func TestVersion(t *testing.T) {
 	root := isolate(t)
 	want := "inktrace " + version.String() + "\n"
@@ -589,6 +619,12 @@ func TestErrors(t *testing.T) {
 		{[]string{"project", "link", "a", "--merge"}, exitUsage},
 		{[]string{"project", "link", "--global", "a"}, exitUsage},
 		{[]string{"project", "link", "nowhere"}, exitError},
+		{[]string{"project", "forget"}, exitUsage},
+		{[]string{"project", "forget", "a", "b"}, exitUsage},
+		{[]string{"project", "forget", "a", "--yes"}, exitUsage},
+		{[]string{"project", "forget", "--merge", "a"}, exitUsage},
+		{[]string{"project", "link", "--yes", "a"}, exitUsage},
+		{[]string{"project", "forget", "nowhere"}, exitError},
 		{[]string{"projects", "extra"}, exitUsage},
 		{[]string{"prune", "--global"}, exitUsage},
 		{[]string{"forget", "--dry-run", "1"}, exitUsage},

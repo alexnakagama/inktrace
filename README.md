@@ -209,6 +209,26 @@ many it has, so you can look up `OLD_PATH` there. It works from any folder.
 If you already saved memories there since the move, add `--merge` to keep them
 too.
 
+## Forget a project
+
+```sh
+inktrace project forget NAME         # only report what would be erased
+inktrace project forget --yes NAME   # erase it for good
+```
+
+`NAME` is what `inktrace projects` prints, or any other path recorded for the
+project. It works from any folder, also after the project's folder is deleted.
+Give a name that `projects` shows quoted without the quotes.
+
+- It erases all the project's memories, superseded ones included. Global memories
+  stay.
+- Clones and worktrees share one project, so all of them lose its memories. The
+  report lists every path and URL the project is known by.
+- Restart any agent running in that project; its next save should fail until you
+  do.
+- A later save from that folder starts a new, empty project.
+- Importing an older export brings the project back.
+
 ## Back up or move your memories
 
 ```sh

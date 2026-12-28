@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -745,6 +746,131 @@ func TestPurgeAtDiskCap(t *testing.T) {
 	}
 	if _, err := s.Remember(ctx, capEntry(p, len(ids)), 0); err != nil {
 		t.Fatalf("saving after a purge: %v", err)
+	}
+}
+
+func addAlias(t *testing.T, db *DB, id int64, kind, value string) {
+	t.Helper()
+	if _, err := db.db.Exec(`INSERT INTO project_aliases (kind, value, project_id) VALUES (?, ?, ?)`,
+		kind, value, id); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestForgetProject(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "t.db")
+	db := openTest(t, path)
+	mine, other, bare := addProject(t, db), addProject(t, db), addProject(t, db)
+	addAlias(t, db, mine, project.KindPath, "/src/zyzzyvapath")
+	addAlias(t, db, mine, project.KindGitDir, "/src/zyzzyvapath/.git")
+	addAlias(t, db, mine, project.KindOrigin, "https://example.com/o/shared")
+	addAlias(t, db, other, project.KindPath, "/src/other")
+
+	old := remember(t, db, mine, "the password is zyzzyvaquux")
+	if err := db.Supersede(ctx, mine, old, remember(t, db, mine, "no password any more")); err != nil {
+		t.Fatal(err)
+	}
+	remember(t, db, mine, "the api is in go")
+	remember(t, db, other, "their note")
+	global, err := memory.NewService(db).Remember(ctx, memory.Memory{ProjectID: mine, Scope: memory.ScopeGlobal, Content: "global note"}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := count(t, db)
+
+	want := ForgottenProject{Memories: 2, Superseded: 1, Aliases: []project.Alias{
+		{Kind: project.KindGitDir, Value: "/src/zyzzyvapath/.git"},
+		{Kind: project.KindOrigin, Value: "https://example.com/o/shared"},
+		{Kind: project.KindPath, Value: "/src/zyzzyvapath"},
+	}}
+	forget := func(name, dir string, dryRun bool) {
+		t.Helper()
+		got, err := db.ForgetProject(ctx, name, dir, dryRun)
+		if err != nil || !reflect.DeepEqual(got, want) {
+			t.Fatalf("forget %q, %q: %+v, %v, want %+v", name, dir, got, err, want)
+		}
+	}
+	forget("https://example.com/o/shared", "", true)
+	forget("/src/zyzzyvapath/.git", "", true)
+	// Named by a folder that holds the git directory.
+	forget("x", "/src/zyzzyvapath", true)
+	if n := count(t, db); n != all {
+		t.Fatalf("dry run left %d of %d", n, all)
+	}
+
+	// A project with aliases is not named by its number.
+	for _, name := range []string{"/src", "global", "", fmt.Sprintf("project %d", mine)} {
+		if _, err := db.ForgetProject(ctx, name, "", false); err == nil || !strings.Contains(err.Error(), "no project") {
+			t.Errorf("%q: %v, want no project", name, err)
+		}
+	}
+	if _, err := db.ForgetProject(ctx, "/src/other", "/src/zyzzyvapath", false); err == nil ||
+		!strings.Contains(err.Error(), "more than one") {
+		t.Errorf("ambiguous: %v", err)
+	}
+	if n := count(t, db); n != all {
+		t.Fatalf("failures left %d of %d", n, all)
+	}
+
+	forget("/src/zyzzyvapath", "/src/zyzzyvapath", false)
+	if n := count(t, db); n != 2 {
+		t.Errorf("%d memories, want 2", n)
+	}
+	if got := search(t, db, other, "note"); len(got) != 2 {
+		t.Errorf("other and global: %+v", got)
+	}
+	if _, err := db.Get(ctx, other, global.ID); err != nil {
+		t.Errorf("global: %v", err)
+	}
+	// The database is still open, so the WAL file has not been removed.
+	for _, name := range []string{path, path + "-wal"} {
+		data, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The index may share a prefix with the previous word, so look for a tail.
+		for _, tail := range []string{"zzyvaquux", "zzyvapath"} {
+			if bytes.Contains(data, []byte(tail)) {
+				t.Errorf("%s still contains %s", filepath.Base(name), tail)
+			}
+		}
+	}
+	// An agent still running keeps the old id.
+	if _, err := db.Add(ctx, memory.Memory{ProjectID: mine, UID: "late", Scope: memory.ScopeProject,
+		Kind: memory.KindFact, Content: "late"}); err == nil {
+		t.Error("add to a forgotten project: want an error")
+	}
+
+	want = ForgottenProject{}
+	forget(fmt.Sprintf("project %d", bare), "", false)
+}
+
+func TestForgetProjectAtDiskCap(t *testing.T) {
+	ctx := context.Background()
+	db, err := open(ctx, filepath.Join(t.TempDir(), "t.db"), 64*pageSize)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	p := addProject(t, db)
+	s := memory.NewService(db)
+
+	n := 0
+	for ; ; n++ {
+		if _, err := s.Remember(ctx, capEntry(p, n), 0); err != nil {
+			if !strings.Contains(err.Error(), "database is full") {
+				t.Fatal(err)
+			}
+			break
+		}
+		if n > 1000 {
+			t.Fatal("cap not enforced")
+		}
+	}
+	got, err := db.ForgetProject(ctx, fmt.Sprintf("project %d", p), "", false)
+	if got.Memories != n || err != nil {
+		t.Fatalf("forgot %d of %d, %v", got.Memories, n, err)
 	}
 }
 
