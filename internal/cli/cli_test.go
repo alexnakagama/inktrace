@@ -102,6 +102,36 @@ func TestAllProjects(t *testing.T) {
 	}
 }
 
+func TestProjects(t *testing.T) {
+	root := isolate(t)
+	one, broken := filepath.Join(root, "one"), filepath.Join(root, "broken")
+	for _, dir := range []string{one, broken} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Project detection fails here, and the list must not need it.
+	if err := os.WriteFile(filepath.Join(broken, ".git"), []byte("gitdir: missing\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, errOut := runIn(t, broken, "projects"); code != exitOK || out != "" || errOut != "no memories found\n" {
+		t.Errorf("empty: %d %q %q", code, out, errOut)
+	}
+	for _, args := range [][]string{
+		{"remember", "token lives in vault"},
+		{"remember", "--global", "small diffs"},
+	} {
+		if code, _, errOut := runIn(t, one, args...); code != exitOK {
+			t.Fatalf("%q: %d %q", args, code, errOut)
+		}
+	}
+
+	want := regexp.MustCompile(`^.*/one: 1 memory, last saved \d{4}-\d\d-\d\d\nglobal: 1 memory, last saved \d{4}-\d\d-\d\d\n$`)
+	if code, out, errOut := runIn(t, broken, "projects"); code != exitOK || errOut != "" || !want.MatchString(out) {
+		t.Errorf("projects: %d %q %q", code, out, errOut)
+	}
+}
+
 func TestGlobal(t *testing.T) {
 	isolate(t)
 	one, two := t.TempDir(), t.TempDir()
@@ -559,6 +589,7 @@ func TestErrors(t *testing.T) {
 		{[]string{"project", "link", "a", "--merge"}, exitUsage},
 		{[]string{"project", "link", "--global", "a"}, exitUsage},
 		{[]string{"project", "link", "nowhere"}, exitError},
+		{[]string{"projects", "extra"}, exitUsage},
 		{[]string{"prune", "--global"}, exitUsage},
 		{[]string{"forget", "--dry-run", "1"}, exitUsage},
 		{[]string{"mcp", "here"}, exitUsage},

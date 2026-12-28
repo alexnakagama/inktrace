@@ -640,17 +640,51 @@ func (d *DB) GetAny(ctx context.Context, id int64) (memory.Memory, error) {
 	return found[0], nil
 }
 
+// Projects counts the current memories of every project that has any, newest
+// save first, and then the global ones.
+func (d *DB) Projects(ctx context.Context) ([]memory.ProjectCount, error) {
+	rows, err := d.db.QueryContext(ctx, `
+		SELECT `+projectNameColumn+`, COUNT(*), MAX(m.created_at)
+		FROM memories m
+		WHERE m.superseded_by IS NULL
+		GROUP BY m.project_id
+		ORDER BY m.project_id IS NULL, MAX(m.created_at) DESC, m.project_id DESC`,
+		project.KindPath, project.KindGitDir)
+	if err != nil {
+		return nil, fmt.Errorf("list projects: %w", err)
+	}
+	defer rows.Close()
+
+	var found []memory.ProjectCount
+	for rows.Next() {
+		var p memory.ProjectCount
+		var latest int64
+		if err := rows.Scan(&p.Name, &p.Count, &latest); err != nil {
+			return nil, fmt.Errorf("list projects: %w", err)
+		}
+		p.Latest = time.Unix(latest, 0).UTC()
+		found = append(found, p)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list projects: %w", err)
+	}
+	return found, nil
+}
+
+// projectNameColumn names the project of a table named m: its latest path, else
+// its git directory, else its origin, else its id, and "" for a global entry.
+// Its two parameters are project.KindPath and project.KindGitDir.
+const projectNameColumn = `CASE WHEN m.project_id IS NULL THEN '' ELSE COALESCE((
+	SELECT a.value FROM project_aliases a
+	WHERE a.project_id = m.project_id
+	ORDER BY CASE a.kind WHEN ? THEN 0 WHEN ? THEN 1 ELSE 2 END, a.rowid DESC
+	LIMIT 1), 'project ' || m.project_id) END`
+
 // queryAny selects from a table named m, not limited to a project, and sets
-// Project on each entry: the latest path of its project, else its git directory,
-// else its origin.
+// Project on each entry, named as by projectNameColumn.
 func (d *DB) queryAny(ctx context.Context, from string, args ...any) ([]memory.Memory, error) {
 	rows, err := d.db.QueryContext(ctx, `
-		SELECT `+memoryColumns+`,
-			CASE WHEN m.project_id IS NULL THEN '' ELSE COALESCE((
-				SELECT a.value FROM project_aliases a
-				WHERE a.project_id = m.project_id
-				ORDER BY CASE a.kind WHEN ? THEN 0 WHEN ? THEN 1 ELSE 2 END, a.rowid DESC
-				LIMIT 1), 'project ' || m.project_id) END
+		SELECT `+memoryColumns+`, `+projectNameColumn+`
 		`+from, append([]any{project.KindPath, project.KindGitDir}, args...)...)
 	if err != nil {
 		return nil, err

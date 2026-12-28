@@ -26,7 +26,7 @@ you -> CLI (doctor) -> setup (agents, binary) and workspace (database, project)
 | Package | Responsibility |
 | --- | --- |
 | `cmd/inktrace` | Entry point; calls `cli` |
-| `internal/cli` | Parses `remember`, `recall`, `list`, `confirm`, `forget`, `digest`, `seed`, `prune`, `usage`, `export`, `import`, `project link`, `setup`, `doctor` and `version`; starts the server for `mcp` |
+| `internal/cli` | Parses `remember`, `recall`, `list`, `confirm`, `forget`, `digest`, `seed`, `prune`, `usage`, `export`, `import`, `project link`, `projects`, `setup`, `doctor` and `version`; starts the server for `mcp` |
 | `internal/mcp` | `remember`, `recall` and `forget` as MCP tools over stdio, answering in plain text |
 | `internal/setup` | Registers the MCP server with an agent and adds the digest hook to its hook file, removes both, and checks both and the `inktrace` on `PATH`; no database |
 | `internal/workspace` | Picks the database file and binds it to the project of one directory |
@@ -38,8 +38,8 @@ you -> CLI (doctor) -> setup (agents, binary) and workspace (database, project)
 ### Data flow
 
 - **every command or tool call except `digest`, `seed`, `list`, `prune`,
-  `usage`, `export`, `import`, `project link`, `setup`, `doctor`, `version` and
-  `recall --all-projects`:**
+  `usage`, `export`, `import`, `project link`, `projects`, `setup`, `doctor`,
+  `version` and `recall --all-projects`:**
   `project` collects the aliases and `store` resolves them to one project id, creating the project on first use. Aliases of different
   projects, or a changed `origin`, make it fail. The directory is the current one
   for the CLI, and the server's starting folder for MCP, which opens and closes
@@ -96,6 +96,14 @@ you -> CLI (doctor) -> setup (agents, binary) and workspace (database, project)
   entries; a merge cannot be undone. It also fails if something still exists at
   `OLD_PATH`, no project or more than one is known there, or the `origin` URLs
   differ, even with `--merge`.
+- **projects** (`inktrace projects`, CLI only): one line per project that has
+  current memories, as in `/home/me/api: 12 memories, last saved 2026-12-20`,
+  newest save first, then one for the global memories if there are any. The date
+  is in UTC and superseded entries are not counted. A project is named as in
+  `recall --all-projects`, but whole, so that a path can be given to
+  `project link`; a name with a non-printable character is quoted. It works from
+  any folder, neither detects nor records a project, and is not in the usage log.
+  With nothing to show it prints `no memories found` to stderr.
 - **recall:** `store` returns current memories of the project and global ones
   that contain every word; `memory` keeps at most 3,000 characters, full entries
   first and then titles. Global entries are labelled, as in

@@ -1,3 +1,4 @@
+Status: done 2026-12-27
 # List projects (`inktrace projects`)
 **Goal:** Print every project that has memories, with its path and count, so the user can see what the database holds and find the `OLD_PATH` for `project link`.
 

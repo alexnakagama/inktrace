@@ -38,6 +38,8 @@ database; both are CLI only (see
 After moving a repository without a remote, run
 `inktrace project link [--merge] OLD_PATH` in its new folder to get its memories
 back; `--merge` also keeps any saved there since the move.
+`inktrace projects` lists every project that has memories, with its path, count
+and last save, and counts the global ones; it is CLI only.
 `inktrace version` (or `--version`) prints the version, which the MCP server also
 reports. See the [README](README.md) for installing. The first release is
 `v0.1.1`; `v0.1.0` is only a tag, because its release workflow failed.

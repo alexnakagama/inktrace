@@ -41,6 +41,7 @@ Usage:
   inktrace usage    summarize the sizes of recent digests and agent recalls
   inktrace project link [--merge] OLD_PATH
       give this moved folder the memories saved at its old path
+  inktrace projects    list every project that has memories, with its path and count
   inktrace setup claude|codex    connect an agent: the MCP server and the digest hook
   inktrace setup --remove claude|codex    disconnect it; memories stay
   inktrace doctor    check the binary, database, project and agent connections
@@ -125,7 +126,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		flags.BoolVar(&merge, "merge", false, "")
 	case "setup":
 		flags.BoolVar(&remove, "remove", false, "")
-	case "confirm", "forget", "export", "mcp", "digest", "seed", "usage", "doctor", "version", "--version":
+	case "confirm", "forget", "export", "mcp", "digest", "seed", "usage", "projects", "doctor", "version", "--version":
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, usage)
 		return exitOK
@@ -143,7 +144,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	switch {
 	case command == "mcp" || command == "digest" || command == "list" || command == "prune" || command == "usage" || command == "seed" ||
-		command == "doctor" || command == "version" || command == "--version":
+		command == "projects" || command == "doctor" || command == "version" || command == "--version":
 		if flags.NArg() != 0 {
 			fmt.Fprintf(stderr, "inktrace: %s takes no arguments\n\n%s", command, usage)
 			return exitUsage
@@ -203,6 +204,8 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		err = importFile(ctx, flags.Arg(0), dryRun, stdout, stderr)
 	case command == "usage":
 		err = usageReport(ctx, stdout, stderr)
+	case command == "projects":
+		err = listProjects(ctx, stdout, stderr)
 	case command == "project":
 		err = link(ctx, flags.Arg(0), merge, stdout)
 	case command == "setup":
@@ -433,6 +436,15 @@ func usageReport(ctx context.Context, stdout, stderr io.Writer) error {
 	}
 	_, err = io.WriteString(stdout, report)
 	return err
+}
+
+// listProjects covers every project, so it does not look for the current one.
+func listProjects(ctx context.Context, stdout, stderr io.Writer) error {
+	found, err := workspace.Projects(ctx)
+	if err != nil {
+		return err
+	}
+	return writeFound(found, stdout, stderr)
 }
 
 func link(ctx context.Context, oldPath string, merge bool, stdout io.Writer) error {

@@ -120,6 +120,17 @@ func Usage(ctx context.Context) (string, error) {
 	return memory.NewService(db).Usage(ctx)
 }
 
+// Projects lists every project that has memories; see memory.Service.Projects.
+// Like Prune, it needs no project.
+func Projects(ctx context.Context) (string, error) {
+	db, err := openStore(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer db.Close()
+	return memory.NewService(db).Projects(ctx)
+}
+
 // Prune erases the superseded entries of every project, or only counts them on
 // a dry run; see memory.Service.Prune. It needs no project, so it works from any
 // directory.

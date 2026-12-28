@@ -181,6 +181,9 @@ this in its new folder:
 inktrace project link OLD_PATH
 ```
 
+`inktrace projects` lists every project that has memories, with its path and how
+many it has, so you can look up `OLD_PATH` there. It works from any folder.
+
 If you already saved memories there since the move, add `--merge` to keep them
 too.
 

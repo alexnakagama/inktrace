@@ -1309,6 +1309,68 @@ func TestSearchAll(t *testing.T) {
 	}
 }
 
+func TestProjects(t *testing.T) {
+	ctx := context.Background()
+	db := openTest(t, filepath.Join(t.TempDir(), "t.db"))
+	if got, err := db.Projects(ctx); err != nil || len(got) != 0 {
+		t.Fatalf("empty database gave %v, %v", got, err)
+	}
+	alias := func(kind, value string) project.Alias { return project.Alias{Kind: kind, Value: value} }
+	resolve := func(aliases ...project.Alias) int64 {
+		t.Helper()
+		id, err := db.ResolveProject(ctx, aliases)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	day := func(n int) time.Time { return time.Date(2026, 1, n, 0, 0, 0, 0, time.UTC) }
+	add := func(projectID int64, content string, created time.Time) int64 {
+		t.Helper()
+		m := newMemory(projectID, content, content)
+		m.CreatedAt = created
+		if projectID == 0 {
+			m.Scope = memory.ScopeGlobal
+		}
+		id, err := db.Add(ctx, m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	origin := alias(project.KindOrigin, "host/a")
+	a := resolve(alias(project.KindGitDir, "/a/.git"), alias(project.KindPath, "/a"), origin)
+	resolve(alias(project.KindPath, "/a2"), origin) // a later clone of a
+	b := resolve(alias(project.KindGitDir, "/b/.git"), alias(project.KindOrigin, "host/b"))
+	bare := addProject(t, db)
+	resolve(alias(project.KindPath, "/empty"))
+
+	add(0, "newest of all", day(9))
+	add(a, "first", day(3))
+	old := add(a, "outdated", day(8))
+	next := newMemory(a, "next", "replacement")
+	next.CreatedAt = day(2)
+	if _, err := db.Replace(ctx, next, old); err != nil {
+		t.Fatal(err)
+	}
+	add(b, "in b", day(5))
+	add(bare, "unnamed", day(3)) // as new as a, with a higher id
+
+	got, err := db.Projects(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []memory.ProjectCount{
+		{Name: "/b/.git", Count: 1, Latest: day(5)},
+		{Name: fmt.Sprintf("project %d", bare), Count: 1, Latest: day(3)},
+		{Name: "/a2", Count: 2, Latest: day(3)},
+		{Name: "", Count: 1, Latest: day(9)},
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("projects = %v, want %v", got, want)
+	}
+}
+
 func TestGetAnyMissing(t *testing.T) {
 	ctx := context.Background()
 	db := openTest(t, filepath.Join(t.TempDir(), "t.db"))

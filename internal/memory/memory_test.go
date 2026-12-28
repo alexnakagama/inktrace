@@ -43,6 +43,12 @@ type fakeStore struct {
 	usageWait   time.Duration // time left to AddUsage's deadline
 	usageSince  time.Time
 	usageErr    error
+
+	projects []ProjectCount
+}
+
+func (f *fakeStore) Projects(context.Context) ([]ProjectCount, error) {
+	return f.projects, f.err
 }
 
 func (f *fakeStore) AddUsage(ctx context.Context, u Usage, before time.Time) error {
@@ -187,6 +193,42 @@ func TestForget(t *testing.T) {
 				t.Errorf("deleted = %v", store.deleted)
 			}
 		})
+	}
+}
+
+func TestProjects(t *testing.T) {
+	ctx := context.Background()
+	long := "/" + strings.Repeat("a", 100)
+	// Late on the 2nd west of UTC is the 3rd in UTC.
+	latest := time.Date(2026, 1, 2, 23, 0, 0, 0, time.FixedZone("", -3*60*60))
+	store := &fakeStore{projects: []ProjectCount{
+		{Name: "/home/me/my api", Count: 12, Latest: latest},
+		{Name: long, Count: 1, Latest: latest},
+		{Name: "/a\nglobal: 9 memories", Count: 2, Latest: latest},
+		{Name: "/b\x1b[2J", Count: 2, Latest: latest},
+		{Name: "/c\x9b", Count: 2, Latest: latest},
+		{Name: "", Count: 3, Latest: latest},
+	}}
+	got, err := NewService(store).WithUsageLog().Projects(ctx)
+	want := "/home/me/my api: 12 memories, last saved 2026-01-03\n" +
+		long + ": 1 memory, last saved 2026-01-03\n" +
+		`"/a\nglobal: 9 memories": 2 memories, last saved 2026-01-03` + "\n" +
+		`"/b\x1b[2J": 2 memories, last saved 2026-01-03` + "\n" +
+		`"/c\x9b": 2 memories, last saved 2026-01-03` + "\n" +
+		"global: 3 memories, last saved 2026-01-03\n"
+	if err != nil || got != want {
+		t.Errorf("Projects() = %q, %v, want %q", got, err, want)
+	}
+	if len(store.usage) != 0 {
+		t.Errorf("logged usage %v", store.usage)
+	}
+
+	if got, err := NewService(&fakeStore{}).Projects(ctx); got != "" || err != nil {
+		t.Errorf("no projects gave %q, %v", got, err)
+	}
+	boom := errors.New("boom")
+	if _, err := NewService(&fakeStore{err: boom}).Projects(ctx); !errors.Is(err, boom) {
+		t.Errorf("error = %v, want %v", err, boom)
 	}
 }
 

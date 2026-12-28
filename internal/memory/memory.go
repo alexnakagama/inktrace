@@ -9,6 +9,7 @@ import (
 	"math"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -103,6 +104,15 @@ type Memory struct {
 // project's memory gives the same error as a missing one.
 var ErrNotFound = errors.New("memory not found")
 
+// ProjectCount sums up the current memories of one project, or the global ones.
+type ProjectCount struct {
+	// Name names the project, and is "" for the global memories.
+	Name  string
+	Count int
+	// Latest is when the newest of them was saved.
+	Latest time.Time
+}
+
 // Store persists memories. A current memory is one that was not superseded.
 //
 // A project's memories below include the global ones; project id 0 means the
@@ -121,6 +131,9 @@ var ErrNotFound = errors.New("memory not found")
 // and Delete return ErrNotFound if the project has no such (current) memory.
 // SetFiles replaces the files of a current memory of the project, and reports
 // false if it has none with that id, as for a global one.
+//
+// Projects counts the current memories of every project that has any, newest
+// save first, and then the global ones.
 //
 // SearchAll, SearchAllAny and GetAny are Search, SearchAny and Get across every
 // project. They alone set Project on the entries they return.
@@ -156,6 +169,7 @@ type Store interface {
 	Import(ctx context.Context, e Export, dryRun bool) (ImportResult, error)
 	AddUsage(ctx context.Context, u Usage, before time.Time) error
 	UsageSince(ctx context.Context, since time.Time) ([]Usage, error)
+	Projects(ctx context.Context) ([]ProjectCount, error)
 }
 
 // Service applies the memory rules on top of a Store.
@@ -835,6 +849,39 @@ func (s *Service) List(ctx context.Context, projectID int64, kind string, onlySt
 		}
 	}
 	return out.String(), nil
+}
+
+// Projects returns one line per project that has current memories, newest save
+// first, and then one for the global ones, with no cap. Names are printed whole,
+// so that a path can be passed back to the CLI. It returns an empty string when
+// there is nothing to show, and it is not logged as usage.
+func (s *Service) Projects(ctx context.Context) (string, error) {
+	found, err := s.store.Projects(ctx)
+	if err != nil {
+		return "", fmt.Errorf("projects: %w", err)
+	}
+	var out strings.Builder
+	for _, p := range found {
+		noun := "memories"
+		if p.Count == 1 {
+			noun = "memory"
+		}
+		fmt.Fprintf(&out, "%s: %d %s, last saved %s\n",
+			listedName(p.Name), p.Count, noun, p.Latest.UTC().Format(time.DateOnly))
+	}
+	return out.String(), nil
+}
+
+// listedName is how Projects shows a name. One that is not all printable is
+// quoted, so that it cannot fake a line or send terminal codes.
+func listedName(name string) string {
+	if name == "" {
+		return ScopeGlobal
+	}
+	if !utf8.ValidString(name) || strings.ContainsFunc(name, func(r rune) bool { return !unicode.IsPrint(r) }) {
+		return strconv.Quote(name)
+	}
+	return name
 }
 
 // fullEntry indents continuation lines so that saved text cannot pass itself
