@@ -13,6 +13,26 @@ needs no API key.
 
 It is early software.
 
+## How it works
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/inktrace-architecture-dark.svg">
+    <img src="assets/inktrace-architecture.svg" alt="Coding agents reach inktrace through its MCP server and you through its CLI. A session-start hook runs inktrace digest. Both go through the workspace to the memory core and project detection, then the store and one SQLite file." width="720">
+  </picture>
+</p>
+
+- Agents call `remember`, `recall` and `forget` through the MCP server. You and
+  your scripts use the CLI, which also prints the digest that each new session
+  starts with.
+- Both are thin layers over the same code, so the rules on size, superseding and
+  project separation apply to both.
+- A memory belongs to the project of the folder it was saved from, unless it is
+  global.
+
+[docs/architecture.md](docs/architecture.md) describes each package and data
+flow.
+
 ## Install
 
 On Linux or macOS (amd64 or arm64), without Go:
