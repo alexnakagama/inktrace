@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/inktrace-logo-dark.svg">
-    <img src="assets/inktrace-logo.svg" alt="inktrace" width="360">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/inktrace-ring-logo-dark.svg">
+    <img src="assets/inktrace-ring-logo.svg" alt="inktrace" width="360">
   </picture>
 </p>
 
