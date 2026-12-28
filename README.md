@@ -18,7 +18,7 @@ It is early software.
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/inktrace-architecture-dark.svg">
-    <img src="assets/inktrace-architecture.svg" alt="Coding agents reach inktrace through its MCP server and you through its CLI. A session-start hook runs inktrace digest. Both go through the workspace to the memory core and project detection, then the store and one SQLite file." width="720">
+    <img src="assets/inktrace-architecture.svg" alt="Coding agents reach inktrace through its MCP server and you through its CLI. A session-start hook runs inktrace digest. Both go through the workspace to the memory core and project detection, then the store and one SQLite file. The CLI also connects agents through agent setup, which does not use the workspace." width="720">
   </picture>
 </p>
 
@@ -27,6 +27,8 @@ It is early software.
   starts with.
 - Both are thin layers over the same code, so the rules on size, superseding and
   project separation apply to both.
+- `inktrace setup` connects an agent by registering the MCP server and the
+  session-start hook. It does not open the database.
 - A memory belongs to the project of the folder it was saved from, unless it is
   global.
 
