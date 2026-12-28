@@ -553,7 +553,11 @@ func TestProjectLink(t *testing.T) {
 }
 
 func TestProjectForget(t *testing.T) {
-	root := isolate(t)
+	// The report names the resolved path; macOS's temp folder is behind a symlink.
+	root, err := filepath.EvalSymlinks(isolate(t))
+	if err != nil {
+		t.Fatal(err)
+	}
 	dir := filepath.Join(root, "gone")
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
